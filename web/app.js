@@ -61,7 +61,7 @@ function connect() {
   on('ping', () => {});
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hello(); return; }
+  if (document.hidden) { hidAt = Date.now(); keepOn(); hello(); return; }
   if (Date.now() - heardAt > 20000) connect(); else hello(); // iPhone cắt mạng khi khóa máy
 });
 
@@ -750,19 +750,23 @@ const loadApi = () => (ytApi ??= new Promise((ok, fail) => {
   window.onYouTubeIframeAPIReady = () => ok();
   document.head.append(el('script', { src: 'https://www.youtube.com/iframe_api', onerror: () => { ytApi = null; fail(new Error('Không tải được trình phát YouTube. Kiểm tra mạng của máy này.')); } }));
 }));
+let starting = false;
 async function startYT() {
-  if (yt) return;
-  try { await loadApi(); } catch (e) { hint = e.message; alertBar(); setTimeout(startYT, 10000); return; }
-  if (yt) return;
+  if (yt || starting) return;
+  starting = true;
+  try { await loadApi(); } catch (e) { hint = e.message; alertBar(); setTimeout(() => { starting = false; startYT(); }, 10000); return; }
+  starting = false;
+  if (ios && active() && cur()?.type === 'file') return;
   yt = new YT.Player('yt', { width: '100%', height: '100%', playerVars: { playsinline: 1, rel: 0, origin: location.origin }, events: {
-    onReady() { ytReady = true; sync(); },
+    onReady() { ytReady = !!yt; sync(); },
     onStateChange(e) {
       const item = loaded;
+      if (!yt) return;
       if (e.data === 0 && active() && cur()?.type === 'yt') call('ended', { item });
       if (e.data === 1) { began = true; yt.unMute(); yt.setPlaybackRate(S.rate); lastVol = -1; setLevel(); hint = ''; alertBar(); }
       // Người dùng bấm thẳng vào khung video: báo lại cho các máy khác
       if (e.data === 1 || e.data === 2) setTimeout(() => {
-        if (!active() || item !== loaded || cur()?.type !== 'yt') return;
+        if (!yt || !active() || item !== loaded || cur()?.type !== 'yt') return;
         const now = yt.getPlayerState();
         if (now === 2 && S.playing) call('pause'); else if (now === 1 && !S.playing) call('play');
       }, 600);
@@ -773,6 +777,8 @@ async function startYT() {
     },
   } });
 }
+// Trong trang còn khung YouTube thì lúc khóa màn hình iOS có thể dừng luôn cả tiếng của file, nên nghe file là gỡ hẳn nó ra
+function dropYT() { if (yt) { yt.destroy(); yt = null; ytReady = false; } }
 function gain() {
   let g = 1;
   const t = tell().position, d = tell().duration;
@@ -793,7 +799,7 @@ function sync() {
   const jump = S.seek !== seekSeen;
   if (c.type === 'yt') {
     audio.pause();
-    if (!ytReady) return;
+    if (!ytReady) { startYT(); return; }
     if (loaded !== c.id) {
       loaded = c.id; began = false; startedAt = Date.now(); lastVol = -1;
       yt[S.playing ? 'loadVideoById' : 'cueVideoById']({ videoId: c.src, startSeconds: S.position });
@@ -805,7 +811,7 @@ function sync() {
       if (yt.getPlaybackRate() !== S.rate) yt.setPlaybackRate(S.rate);
     }
   } else {
-    if (ytReady) yt.pauseVideo();
+    if (ios) dropYT(); else if (ytReady) yt.pauseVideo();
     if (loaded !== c.id) {
       audio.pause(); loaded = null;
       if (S.playing) { // nạp sát lúc phát: app trên MH chính của iPhone mở lại mà nạp sẵn từ trước thì có lúc phát không ra tiếng
@@ -827,8 +833,11 @@ audio.ontimeupdate = audio.onseeking = () => { // Safari báo giờ mới trư�
   if (audio.loop && was > Math.min(3, audio.duration / 2) && lastTime < 1.5 && Date.now() - wentAt > 1000) audio.onended();
 };
 audio.onplaying = () => { hint = ''; alertBar(); lockShown = ''; syncLock(); }; // iOS chỉ nhận nút chuyển bài đăng ký sau khi nhạc đã chạy
+const cut = () => audio.paused && S?.playing && active() && loaded && cur()?.id === loaded && cur().type === 'file'; // nhạc dừng mà không phải do app
+let hidAt = 0;
+const keepOn = () => { if (document.hidden && Date.now() - hidAt < 4000 && cut()) audio.play().catch(() => {}); }; // đúng lúc khóa màn hình có khi iOS dừng nhầm
 // Có cuộc gọi, rút tai nghe: iOS tự dừng nhạc, báo lại để nút ở màn hình khóa hiện đúng
-audio.onpause = () => setTimeout(() => { if (audio.paused && S?.playing && active() && loaded && cur()?.id === loaded && cur().type === 'file') call('pause'); }, 600);
+audio.onpause = () => { keepOn(); setTimeout(() => { if (cut()) call('pause'); }, 600); };
 audio.onerror = () => active() && cur()?.type === 'file' && call('failed', { item: loaded, reason: 'Không đọc được file này' });
 setInterval(() => {
   const c = S && L && cur();
