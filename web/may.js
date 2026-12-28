@@ -62,7 +62,7 @@ const newHome = () => ({
 const db = {
   songs: {}, queue: [], playlists: [], days: {}, current: null, position: 0, nextId: 1,
   volume: 70, limit: 100, loop: 'all', rate: 1, fade: false, awake: false,
-  alarm: { on: false, time: '06:30', days: [1, 2, 3, 4, 5], list: 'liked', volume: 40 }, pin: null, other: process.env.TRANG_WEB || '', // địa chỉ trang web ghi trong CHAY.bat
+  alarm: { on: false, time: '06:30', days: [1, 2, 3, 4, 5], list: 'liked', volume: 40 }, pin: null, other: '',
   key: crypto.randomBytes(5).toString('hex'), ytKey: '', home: newHome(),
 };
 const newSong = (title, artist = '', duration = 0) => ({ title, artist, duration, liked: 0, plays: 0, seconds: 0, last: 0, added: Date.now() });
