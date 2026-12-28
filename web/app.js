@@ -38,7 +38,7 @@ function connect() {
   const on = (name, fn) => es.addEventListener(name, e => { heardAt = Date.now(); fn(JSON.parse(e.data)); });
   es.onopen = () => { lost = false; heardAt = Date.now(); hello(); };
   es.onerror = () => { lost = true; alertBar(); if (web && S) { S.playing = false; sync(); } }; // trang web: thẻ khác vừa giành quyền thì thẻ này im
-  on('lib', d => { L = d; if (S) renderLib(); carry(); });
+  on('lib', d => { L = d; if (S) { renderLib(); render(); } carry(); });
   on('state', d => {
     // Laptop vừa cập nhật thì tải lại trang; máy đang phát thì đợi tới lúc dừng nhạc
     const now = d.edition || d.v; born ??= now;
@@ -49,7 +49,7 @@ function connect() {
     // Chưa ghép iPhone thì cửa sổ loa mở sẵn mã QR, một lần
     if (showPair && S.home.code) { showPair = false; if (!S.home.paired) { setTab('connect'); $('set-home').open = true; } }
   });
-  on('pos', d => { Object.assign(S, d); posAt = performance.now(); });
+  on('pos', d => { const was = S.ad; Object.assign(S, d); posAt = performance.now(); if (S.ad !== was) render(); });
   on('lvl', d => { level = d; needleOn(); });
   on('fade', ms => { sleepFade = ms ? { end: Date.now() + ms, ms } : null; });
   on('close', () => { if (auto) window.close(); });
@@ -64,7 +64,7 @@ document.addEventListener('visibilitychange', () => {
 const keyOf = id => L?.queue.find(q => q.id === id)?.key;
 const cur = () => { const q = L?.queue.find(q => q.id === S?.current); return q && { ...q, ...L.songs[q.key], type: q.key.split(':')[0], src: q.key.slice(q.key.indexOf(':') + 1) }; };
 const active = () => speaker && S?.target === me;
-const posNow = () => Math.min(S.duration || Infinity, S.position + (S.playing ? (performance.now() - posAt) / 1000 * S.rate : 0));
+const posNow = () => Math.min(S.duration || Infinity, S.position + (S.playing && !S.ad ? (performance.now() - posAt) / 1000 * S.rate : 0));
 
 // ---- Thông báo, bảng chọn ----
 let toastTimer;
@@ -342,7 +342,7 @@ function render() {
     $('glow').style.backgroundImage = c?.type === 'yt' ? `url(https://i.ytimg.com/vi/${c.src}/mqdefault.jpg)` : '';
   }
   $('title').textContent = $('mini-title').textContent = c ? c.title : 'Chưa có bài nào';
-  $('artist').textContent = $('mini-artist').textContent = c ? c.artist : 'Thêm nhạc để bắt đầu';
+  $('artist').textContent = $('mini-artist').textContent = !c ? 'Thêm nhạc để bắt đầu' : S.ad ? 'YouTube đang chiếu quảng cáo' : c.artist;
   document.title = 'Trình phát nhạc' + (c && S.playing ? ': ' + c.title : '');
   for (const id of ['toggle', 'mini-toggle']) { setIcon($(id), S.playing ? 'pause' : 'play'); $(id).ariaLabel = S.playing ? 'Tạm dừng' : 'Phát'; }
   $('like').ariaPressed = !!c?.liked; $('like').disabled = $('more').disabled = !c;
@@ -668,7 +668,7 @@ function syncLock() {
 
 // ---- Phần phát nhạc: chỉ chạy trên máy đang được chọn làm loa ----
 const audio = $('audio');
-let yt = null, ytReady = false, loaded = null, seekSeen = -1, startedAt = 0, sleepFade = null, lastVol = -1, beat = 0;
+let yt = null, ytReady = false, loaded = null, seekSeen = -1, startedAt = 0, sleepFade = null, lastVol = -1, beat = 0, clockWas = 0;
 let ytApi = null;
 const loadApi = () => (ytApi ??= new Promise((ok, fail) => {
   window.onYouTubeIframeAPIReady = () => ok();
@@ -725,7 +725,7 @@ function sync() {
       if (jump) yt.seekTo(S.position, true);
       const st = yt.getPlayerState();
       if (S.playing && st !== 1 && st !== 3) { startedAt = Date.now(); yt.playVideo(); }
-      if (!S.playing && (st === 1 || st === 3)) yt.pauseVideo();
+      if (!S.playing && ![0, 2, 5].includes(st)) yt.pauseVideo(); // kể cả lúc đang quảng cáo
       if (yt.getPlaybackRate() !== S.rate) yt.setPlaybackRate(S.rate);
     }
   } else {
@@ -747,8 +747,14 @@ setInterval(() => {
   setLevel();
   if (S.ab?.[1] && now.position >= S.ab[1]) { if (isYT) yt.seekTo(S.ab[0], true); else audio.currentTime = S.ab[0]; return; }
   if (++beat % 5) return; // mỗi giây báo vị trí một lần
-  if (isYT && [-1, 5].includes(st) && Date.now() - startedAt > (ios ? 2000 : 6000)) { hint = 'Bấm nút phát trên khung video một lần để máy này được phát tiếng.'; alertBar(); }
-  call('position', { item: c.id, seek: seekSeen, ...now });
+  // Chưa vào bài mà đồng hồ vẫn chạy là YouTube đang chiếu quảng cáo; đồng hồ đứng yên là trình duyệt đang chặn tiếng
+  const waiting = isYT && [-1, 5].includes(st), ad = waiting && now.position > clockWas && now.position < clockWas + 3; clockWas = now.position;
+  if (waiting) {
+    const text = !ad && Date.now() - startedAt > (ios ? 2000 : 6000) ? 'Bấm nút phát trên khung video một lần để máy này được phát tiếng.' : '';
+    if (text !== hint) { hint = text; alertBar(); }
+    now.position = S.position; now.duration ||= S.duration;
+  }
+  call('position', { item: c.id, seek: seekSeen, ...now, ad });
 }, 200);
 // Danh sách video trong một playlist, đọc bằng trình phát chính thức
 async function readPlaylist(list) {

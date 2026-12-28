@@ -115,7 +115,7 @@ function saveSoon(ms = 500) {
 
 // ---- Trạng thái lúc chạy ----
 const devices = new Map(); // id -> { name, speaker, visible, local, res, timer }
-let playing = false, duration = 0, seek = 0, ab = null, target = null;
+let playing = false, duration = 0, seek = 0, ab = null, target = null, ad = false; // ad: YouTube đang chiếu quảng cáo trước bài
 let heard = 0, counted = false;          // để đếm lượt nghe
 let sleep = null;                        // { at } hoặc { song: true }
 let undoState = null;
@@ -134,7 +134,7 @@ const isHost = ip => { ip = ip.replace(/^::ffff:/, ''); return ip === '::1' || i
 
 function snapshot() {
   return {
-    v: version, edition, update, owner: true, pin: !!db.pin, autorun, current: db.current, playing, position: db.position, duration, seek, ab, rate: db.rate, loop: db.loop, fade: db.fade,
+    v: version, edition, update, owner: true, pin: !!db.pin, autorun, current: db.current, playing, position: db.position, duration, ad, seek, ab, rate: db.rate, loop: db.loop, fade: db.fade,
     target, level: laptopOut() ? 100 : db.volume, volume: volumeNow(), laptop: laptopOut(), muted: laptopOut() && system.muted, limit: db.limit,
     outputs: system?.outputs, output: system?.output, silent: silent && playing, sleep, alarm: db.alarm, awake: db.awake, hasKey: !!db.ytKey, other: db.other, canOpen: process.platform === 'win32',
     urls: [`http://${host}:${PORT}`, ...lanIps().map(ip => `http://${ip}:${PORT}`)], key: db.key, home,
@@ -308,7 +308,7 @@ function songKeys(ids) {
 }
 function select(id, at = 0) {
   db.current = id; db.position = at; duration = songNow()?.duration || 0;
-  seek++; ab = null; heard = 0; counted = false; quietSince = Date.now();
+  seek++; ab = null; ad = false; heard = 0; counted = false; quietSince = Date.now();
 }
 function insert(keys, where) {
   if (!keys.length) return;
@@ -535,16 +535,16 @@ const actions = {
   },
 };
 
-function onPosition({ id, item, seek: s, position, duration: d }) {
+function onPosition({ id, item, seek: s, position, duration: d, ad: isAd }) {
   if (id !== target || item !== db.current || s !== seek) return;
   const dt = (Number(position) || 0) - db.position, song = songNow();
-  db.position = Number(position) || 0; duration = Number(d) || 0;
+  db.position = Number(position) || 0; duration = Number(d) || 0; ad = !!isAd;
   if (dt > 0 && dt < 5 && song) {
     heard += dt; song.seconds += dt; db.days[day()] = (db.days[day()] || 0) + dt;
     if (duration && song.duration !== Math.round(duration)) { song.duration = Math.round(duration); libSoon(); }
     if (!counted && (heard >= 30 || (duration && heard >= duration / 2))) { counted = true; song.plays++; song.last = Date.now(); libSoon(); }
   }
-  send('pos', { position: db.position, duration }, d => d.visible || d.id === target);
+  send('pos', { position: db.position, duration, ad }, d => d.visible || d.id === target);
   saveSoon(10000);
 }
 
