@@ -734,7 +734,7 @@ function syncLock() {
 
 // ---- Phần phát nhạc: chỉ chạy trên máy đang được chọn làm loa ----
 const audio = $('audio');
-let yt = null, ytReady = false, loaded = null, seekSeen = -1, startedAt = 0, sleepFade = null, lastVol = -1, beat = 0, clockWas = 0;
+let yt = null, ytReady = false, loaded = null, began = false, seekSeen = -1, startedAt = 0, sleepFade = null, lastVol = -1, beat = 0, clockWas = 0;
 let ytApi = null;
 const loadApi = () => (ytApi ??= new Promise((ok, fail) => {
   window.onYouTubeIframeAPIReady = () => ok();
@@ -749,7 +749,7 @@ async function startYT() {
     onStateChange(e) {
       const item = loaded;
       if (e.data === 0 && active() && cur()?.type === 'yt') call('ended', { item });
-      if (e.data === 1) { yt.unMute(); yt.setPlaybackRate(S.rate); lastVol = -1; setLevel(); hint = ''; alertBar(); }
+      if (e.data === 1) { began = true; yt.unMute(); yt.setPlaybackRate(S.rate); lastVol = -1; setLevel(); hint = ''; alertBar(); }
       // Người dùng bấm thẳng vào khung video: báo lại cho các máy khác
       if (e.data === 1 || e.data === 2) setTimeout(() => {
         if (!active() || item !== loaded || cur()?.type !== 'yt') return;
@@ -785,7 +785,7 @@ function sync() {
     audio.pause();
     if (!ytReady) return;
     if (loaded !== c.id) {
-      loaded = c.id; startedAt = Date.now(); lastVol = -1;
+      loaded = c.id; began = false; startedAt = Date.now(); lastVol = -1;
       yt[S.playing ? 'loadVideoById' : 'cueVideoById']({ videoId: c.src, startSeconds: S.position });
     } else {
       if (jump) yt.seekTo(S.position, true);
@@ -818,8 +818,8 @@ setInterval(() => {
   if (waiting) {
     const text = !ad && Date.now() - startedAt > (ios ? 2000 : 6000) ? 'Bấm nút phát trên khung video một lần để máy này được phát tiếng.' : '';
     if (text !== hint) { hint = text; alertBar(); }
-    now.position = S.position; now.duration ||= S.duration;
   }
+  if (waiting || (isYT && !began)) { now.position = S.position; now.duration ||= S.duration; } // đồng hồ lúc này còn là của quảng cáo hoặc của bài trước
   call('position', { item: c.id, seek: seekSeen, ...now, ad, stuck: waiting && !!hint });
 }, 200);
 // Danh sách video trong một playlist, đọc bằng trình phát chính thức
