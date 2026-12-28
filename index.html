@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Trình phát nhạc</title>
+<meta name="theme-color" content="#13211e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nhạc">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="web/icon-180.png">
+<link rel="apple-touch-icon" href="web/icon-180.png">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="description" content="Trình phát nhạc cá nhân: dán link YouTube, tạo playlist, nghe ở bất cứ đâu.">
+<link rel="stylesheet" href="web/style.css?v=1609bb9c">
+</head>
+<body data-tab="now" class="web">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L18.8 12z" fill="currentColor" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="4"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6.2v11.6L14.6 12z" fill="currentColor"/><path d="M18 6v12" stroke-width="2.4"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6.2v11.6L9.4 12z" fill="currentColor"/><path d="M6 6v12" stroke-width="2.4"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3.5 7H7c5 0 5 10 10 10h3M3.5 17H7c1.9 0 3-1.4 4-3.1M13.4 9.8C14.300 8.200 15.300 7 17 7h3M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M5 11V9.500A3.500 3.500 0 0 1 8.500 6H18M15.500 3.500 18 6l-2.500 2.500M19 13v1.500a3.500 3.500 0 0 1-3.500 3.500H6M8.500 20.500 6 18l2.500-2.500"/></symbol>
+  <symbol id="i-loop1" viewBox="0 0 24 24"><path d="M5 11V9.500A3.500 3.500 0 0 1 8.500 6H18M15.500 3.500 18 6l-2.500 2.500M19 13v1.500a3.500 3.500 0 0 1-3.500 3.500H6M8.500 20.500 6 18l2.500-2.500M11 10.800l1.500-1v4.600"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.600S4.300 15.100 4.300 9.500A4.100 4.100 0 0 1 12 7.600a4.100 4.100 0 0 1 7.700 1.900c0 5.600-7.700 10.100-7.700 10.100z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5.500 12h.01M12 12h.01M18.500 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.500v13M5.500 12h13"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.500 12h13"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.500 5.500 8 12l6.500 6.500"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.800v4.400h3.200L12 18V6L7.200 9.800zM15.300 9.200a4 4 0 0 1 0 5.600M17.800 6.700a7.500 7.500 0 0 1 0 10.600"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.800v4.400h3.200L12 18V6L7.200 9.800zM15.500 9.500l5 5M20.500 9.500l-5 5"/></symbol>
+  <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4.500 16v-3.500a7.500 7.500 0 0 1 15 0V16M4.500 14H8v5.500H6A1.500 1.500 0 0 1 4.500 18zM19.500 14H16v5.500h2a1.500 1.500 0 0 0 1.500-1.500z"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M5.500 6h13v9.500h-13zM3 18.500h18"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M7.500 3.500h9v17h-9zM11 17.800h2"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6.500h16M4 12h9M4 17.500h9M16.500 12.200v6.300l4-3.100z"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M5 5v14M9.500 5v14M14 5.500l4.800 13.300"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M10.500 4.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5"/></symbol>
+  <symbol id="i-watch" viewBox="0 0 24 24"><path d="M9.500 7h5A2.500 2.500 0 0 1 17 9.500v5a2.500 2.500 0 0 1-2.500 2.500h-5A2.500 2.500 0 0 1 7 14.500v-5A2.500 2.500 0 0 1 9.500 7zM9 7l.6-3.500h4.800L15 7M9 17l.6 3.500h4.800L15 17"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.500 14.200A7.800 7.800 0 0 1 9.800 4.500a7.800 7.800 0 1 0 9.700 9.700z"/></symbol>
+  <symbol id="i-speed" viewBox="0 0 24 24"><path d="M5.300 18a8.500 8.500 0 1 1 13.400 0M12 13.500l3.500-4.500"/></symbol>
+  <symbol id="i-ab" viewBox="0 0 24 24"><path d="M8.500 5H5v14h3.500M15.500 5H19v14h-3.500M9.500 12h5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M6 9.500h12M6 14.500h12"/></symbol>
+  <symbol id="i-list-plus" viewBox="0 0 24 24"><path d="M4 6.500h14M4 12h8M4 17.500h7M17.500 12v7M14 15.500h7"/></symbol>
+  <symbol id="i-top" viewBox="0 0 24 24"><path d="M5.500 19v-7M12 19V5M18.500 19v-4.500" stroke-width="2.600"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 7.500V12l3 2"/></symbol>
+  <symbol id="i-mix" viewBox="0 0 24 24"><path d="M11 4l1.900 5.600L18.500 11.500l-5.600 1.900L11 19l-1.900-5.600L3.500 11.500l5.600-1.900zM19 4v3.500M17.200 5.700h3.600"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a1.500 1.500 0 0 1 1.500-1.500H9l2 2.500h7.500A1.500 1.500 0 0 1 20 9.500V17a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17.500V6.500l9.500-2v11M9 17.500a2.500 2 0 1 1-5 0 2.500 2 0 0 1 5 0zM18.500 15.500a2.500 2 0 1 1-5 0 2.500 2 0 0 1 5 0z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 12.500h8.400L17 7"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M13.500 5H19v5.500M19 5l-8.500 8.500M17 14v4.500H5.500V7H10"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h10v10.500H9zM15 9V4.500H5V15h4"/></symbol>
+  <symbol id="i-desk" viewBox="0 0 24 24"><path d="M3.500 6.500h17v11h-17zM9.500 9.700v4.600M13 9.700v4.600h1.500"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v8.500H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.500v-11M8.300 7 12 3.300 15.700 7M8 10.500H6v9.500h12v-9.500h-2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h2.500v2.500M19.500 13.500v6h-6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19l.8-3.800L16 5l3 3L8.800 18.200z"/></symbol>
+</svg>
+<div id="glow" aria-hidden="true"></div>
+
+<nav id="nav" aria-label="Mục chính">
+  <button data-tab="now"><svg class="ic"><use href="#i-play"/></svg><span>Đang phát</span></button>
+  <button data-tab="queue"><svg class="ic"><use href="#i-queue"/></svg><span>Hàng chờ</span></button>
+  <button data-tab="library"><svg class="ic"><use href="#i-library"/></svg><span>Thư viện</span></button>
+  <button data-tab="add"><svg class="ic"><use href="#i-search"/></svg><span>Thêm nhạc</span></button>
+  <button data-tab="connect"><svg class="ic"><path d="M4 7.5h7M17 7.5h3M4 16.5h3M13 16.5h7M14 5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM10 14a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span>Cài đặt</span></button>
+</nav>
+
+<div id="alert" role="status" hidden><p></p><button></button></div>
+
+<main id="page">
+  <section data-page="queue">
+    <header class="head"><h2>Hàng chờ</h2><p id="queue-sum" class="dim"></p>
+      <div class="acts"><button id="q-shuffle"><svg class="ic"><use href="#i-shuffle"/></svg>Xáo trộn</button><button id="q-save"><svg class="ic"><use href="#i-list-plus"/></svg>Lưu playlist</button><button id="q-clear"><svg class="ic"><use href="#i-trash"/></svg>Xóa hết</button></div>
+    </header>
+    <ol id="queue" class="songs"></ol>
+  </section>
+
+  <section data-page="library">
+    <div id="shelves">
+      <header class="head"><h2>Thư viện</h2><button id="week" hidden><span></span><svg class="ic go"><use href="#i-back"/></svg></button></header>
+      <input id="filter" type="search" placeholder="Tìm trong thư viện" aria-label="Tìm trong thư viện" autocomplete="off">
+      <ol id="hits" class="songs"></ol>
+      <ul id="lists" class="shelf"></ul>
+      <div id="own"><div class="sub"><h3>Playlist của bạn</h3><button id="pl-new"><svg class="ic"><use href="#i-plus"/></svg>Tạo playlist</button></div><ul id="playlists" class="shelf"></ul></div>
+    </div>
+    <div id="stats" hidden>
+      <header class="head"><button id="s-back" class="icon" aria-label="Quay lại thư viện"><svg class="ic"><use href="#i-back"/></svg></button><h2>Bạn đã nghe</h2></header>
+      <p id="s-total"></p><p id="s-diff" class="dim"></p>
+      <div id="chart" role="group" aria-label="Thời gian nghe từng ngày"></div>
+      <details class="table"><summary>Xem dạng bảng</summary><table><thead><tr><th>Ngày</th><th>Đã nghe</th></tr></thead><tbody id="s-table"></tbody></table></details>
+      <h3>Bài nghe lâu nhất từ trước đến nay</h3><ol id="s-songs" class="songs"></ol>
+      <h3>Nghệ sĩ nghe lâu nhất</h3><ol id="s-artists" class="ranks"></ol>
+    </div>
+    <div id="detail" hidden>
+      <header class="head"><button id="d-back" class="icon" aria-label="Quay lại thư viện"><svg class="ic"><use href="#i-back"/></svg></button><h2 id="d-name"></h2><p id="d-sum" class="dim"></p>
+        <div class="acts"><button id="d-play" class="main"><svg class="ic"><use href="#i-play"/></svg>Phát</button><button id="d-shuffle"><svg class="ic"><use href="#i-shuffle"/></svg>Phát ngẫu nhiên</button><button id="d-more" class="icon" aria-label="Lựa chọn khác"><svg class="ic"><use href="#i-more"/></svg></button></div>
+      </header>
+      <ol id="d-songs" class="songs"></ol>
+    </div>
+  </section>
+
+  <section data-page="add">
+    <header class="head"><h2>Thêm nhạc</h2></header>
+    <form id="add">
+      <textarea id="links" rows="2" placeholder="Dán link YouTube, hoặc gõ tên bài" aria-label="Link YouTube hoặc tên bài" autocapitalize="off" spellcheck="false"></textarea>
+      <button type="button" id="paste" hidden><svg class="ic"><use href="#i-copy"/></svg>Dán link vừa chép</button>
+      <div class="acts"><button class="main" value="now"><svg class="ic"><use href="#i-play"/></svg><span>Phát ngay</span></button><button value="end"><span>Thêm vào hàng chờ</span></button></div>
+    </form>
+    <p id="add-note" class="dim" role="status">Dán được nhiều link một lúc, cả link playlist.</p>
+    <ol id="found" class="songs"></ol>
+  </section>
+
+  <section data-page="connect">
+    <header class="head"><h2>Cài đặt</h2></header>
+    <div class="group owner"><h3>Điều khiển</h3>
+      <details class="set" name="kn" id="set-home">
+        <summary><svg class="ic"><use href="#i-volume"/></svg><span class="txt"><b>Nút âm lượng iPhone và Watch</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <div id="home-new" class="pair">
+            <div class="qr" id="home-qr"></div>
+            <ol class="steps">
+              <li>Trên iPhone, mở app <b>Nhà</b>, bấm <b>+</b>, chọn <b>Thêm phụ kiện</b>.</li>
+              <li>Quét mã QR ở mục Kết nối trên màn hình laptop. Không quét được thì chọn <b>Tùy chọn khác</b>, chọn <b>Laptop nhạc</b> rồi nhập mã <b id="home-code" class="num"></b>.</li>
+              <li>iPhone báo phụ kiện chưa được chứng nhận thì chọn <b>Vẫn thêm</b>.</li>
+              <li>Mở <b>Apple TV Remote</b> (vuốt xuống ở màn hình chính, tìm chữ Remote), chọn <b>Laptop nhạc</b>, rồi bấm nút âm lượng bên hông máy.</li>
+            </ol>
+          </div>
+          <div id="home-done" hidden>
+            <ul class="plain">
+              <li>iPhone: mở <b>Apple TV Remote</b>, chọn <b>Laptop nhạc</b>, bấm nút âm lượng bên hông. Vuốt phải để sang bài, bấm giữa để phát hoặc dừng.</li>
+              <li>Apple Watch: mở app <b>Nhà</b>, chọn <b>Âm lượng laptop</b> rồi xoay núm Digital Crown. Có thêm <b>Phát nhạc</b>, <b>Bài sau</b>, <b>Bài trước</b>, <b>Thích bài này</b> và từng playlist.</li>
+            </ul>
+            <button id="home-reset">Ghép lại từ đầu</button>
+          </div>
+          <p id="home-error" class="bad" hidden>Phần Apple Home chưa chạy được trên laptop. Đóng cửa sổ đen rồi mở lại CHAY.bat.</p>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-watch">
+        <summary><svg class="ic"><use href="#i-watch"/></svg><span class="txt"><b>Màn hình trên Apple Watch</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <p>Watch có một màn hình riêng: xem tên bài, chuyển bài, xoay núm chỉnh tiếng, nói tên bài, chọn từng bài và playlist.</p>
+          <ol class="steps">
+            <li>Trên iPhone, mở app <b>Phím tắt</b>, bấm <b>+</b>, thêm tác vụ <b>Hiển thị trang web</b> (Show Web Page) rồi dán link này:<span id="w-link"></span></li>
+            <li>Đặt tên <b>Nhạc laptop</b>, bấm <b>ⓘ</b>, bật <b>Hiển thị trên Apple Watch</b>.</li>
+            <li>Trên Watch, mở app <b>Phím tắt</b>, bấm <b>Nhạc laptop</b>. Muốn mở từ mặt đồng hồ thì thêm tổ hợp Phím tắt.</li>
+          </ol>
+          <details class="sub-set"><summary>Watch hiện trang trống? Dùng hai phím tắt này</summary>
+            <p><b>Chọn bài.</b> Thêm lần lượt năm tác vụ:</p>
+            <ol class="steps">
+              <li><b>Lấy nội dung của URL</b> (Get Contents of URL):<span id="w-list"></span></li>
+              <li><b>Tách văn bản</b> (Split Text), theo dòng mới.</li>
+              <li><b>Chọn từ danh sách</b> (Choose from List).</li>
+              <li><b>Mã hóa URL</b> (URL Encode).</li>
+              <li><b>Lấy nội dung của URL</b>, dán link này rồi chèn kết quả bước 4 vào ngay sau dấu bằng:<span id="w-open"></span></li>
+            </ol>
+            <p><b>Nói tên bài.</b> Thay ba bước đầu bằng một tác vụ <b>Đọc chính tả văn bản</b> (Dictate Text), giữ hai bước cuối. Trên iPhone cũng dùng được.</p>
+          </details>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-lock">
+        <summary><svg class="ic"><use href="#i-phone"/></svg><span class="txt"><b>Màn hình khóa iPhone</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <label class="switch"><input type="checkbox" id="lock"><span>Hiện bài đang phát trên iPhone này</span></label>
+          <p class="dim">Có nút phát, dừng, chuyển bài ở màn hình khóa và trong app Đang phát của Apple Watch. iPhone sẽ phát một âm thanh gần như im lặng để giữ các nút này.</p>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-share">
+        <summary><svg class="ic"><use href="#i-share"/></svg><span class="txt"><b>Gửi bài từ app YouTube</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <ol class="steps">
+            <li>Trên iPhone, mở app <b>Phím tắt</b>, tạo phím tắt mới, đặt tên <b>Phát trên laptop</b>.</li>
+            <li>Thêm tác vụ <b>Lấy nội dung của URL</b>, dán link dưới đây, rồi chèn biến <b>Đầu vào phím tắt</b> vào ngay sau dấu bằng.</li>
+            <li>Trong phần chi tiết, bật <b>Hiển thị trong bảng chia sẻ</b>.</li>
+            <li>Từ đó, trong YouTube bấm <b>Chia sẻ</b> rồi chọn <b>Phát trên laptop</b>.</li>
+          </ol>
+          <div id="share-link"></div>
+          <details class="sub-set"><summary>Link cho các phím tắt khác</summary><p class="dim">Mỗi link là một lệnh. Bật Hiển thị trên Apple Watch để bấm từ đồng hồ.</p><div id="commands"></div></details>
+        </div>
+      </details>
+    </div>
+    <div class="group owner"><h3>Âm thanh</h3>
+      <details class="set" name="kn" id="set-where">
+        <summary><svg class="ic"><use href="#i-laptop"/></svg><span class="txt"><b>Phát ở đâu</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <div id="speakers"></div>
+          <div class="acts"><button id="use-me"></button><button id="open-speaker">Mở loa trên laptop</button></div>
+          <label class="field"><span>Tên máy này</span><input id="name" maxlength="40"></label>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-sound">
+        <summary><svg class="ic"><use href="#i-headphones"/></svg><span class="txt"><b>Âm thanh laptop</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <div id="outputs"></div>
+          <label class="field"><span>Không vượt quá <b id="limit-now" class="num"></b></span><input id="limit" type="range" min="10" max="100" step="5"></label>
+          <label class="switch"><input type="checkbox" id="fade"><span>Nhỏ dần cuối bài, to dần đầu bài</span></label>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-alarm">
+        <summary><svg class="ic"><use href="#i-clock"/></svg><span class="txt"><b>Báo thức bằng nhạc</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <form id="alarm">
+            <label class="switch"><input type="checkbox" name="on"><span>Bật báo thức</span></label>
+            <div class="line"><label class="field"><span>Giờ</span><input type="time" name="time" required></label>
+              <label class="field"><span>Phát</span><select name="list"></select></label></div>
+            <fieldset class="days"><legend>Ngày</legend></fieldset>
+            <label class="field"><span>Tăng dần đến <b id="alarm-vol" class="num"></b></span><input type="range" name="volume" min="5" max="100" step="5"></label>
+            <p class="dim">Laptop phải bật và không gập máy. Khi có báo thức, app tự giữ laptop không ngủ.</p>
+          </form>
+        </div>
+      </details>
+    </div>
+    <div class="group"><h3>Trình phát</h3>
+      <details class="set" name="kn" id="set-url">
+        <summary><svg class="ic"><use href="#i-link"/></svg><span class="txt"><b>Mở trên máy khác</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <div class="pair"><div class="qr" id="url-qr"></div><div><p>Quét mã hoặc mở địa chỉ này. Máy mới bắt đầu với thư viện trống, chép bài sang bằng mục bên dưới.</p><ul id="urls" class="plain"></ul>
+            <p class="dim">Trên iPhone, bấm Chia sẻ rồi Thêm vào MH chính để mở như một app.</p></div></div>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-copy">
+        <summary><svg class="ic"><use href="#i-out"/></svg><span class="txt"><b>Chép thư viện</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <p>Thư viện nằm trong trình duyệt của máy này. Muốn có ở máy khác thì chép link rồi mở ở máy đó, hoặc dán vào mục Thêm nhạc.</p>
+          <form id="other" class="line"><label class="field"><span>Địa chỉ trang web</span><input type="url" name="url" placeholder="https://" autocomplete="off"></label><button>Lưu</button></form>
+          <div class="acts"><a id="copy-go" class="btn main" target="_blank" rel="noopener" hidden></a><button id="copy-link" hidden>Chép link thư viện</button></div>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-pin">
+        <summary><svg class="ic"><use href="#i-lock"/></svg><span class="txt"><b>Khóa bằng mã PIN</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <p>Đặt mã thì máy lạ chung Wi-Fi chỉ thêm được bài vào cuối hàng chờ. Máy nào nhập đúng mã một lần thì điều khiển được như bạn. Laptop không cần mã, nên quên mã thì đặt lại ngay trên laptop.</p>
+          <form id="pin" class="line"><label class="field"><span>Mã PIN, 4 đến 8 số</span><input type="password" name="pin" inputmode="numeric" pattern="\d{4,8}" maxlength="8" autocomplete="off" required></label><button class="main"></button></form>
+          <button id="pin-off">Bỏ khóa</button>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-laptop">
+        <summary><svg class="ic"><use href="#i-desk"/></svg><span class="txt"><b>Laptop</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <label class="switch" id="autorun-row"><input type="checkbox" id="autorun"><span>Tự chạy khi mở laptop</span></label>
+          <label class="switch"><input type="checkbox" id="awake"><span>Không cho laptop tự ngủ</span></label>
+          <div class="acts"><button id="restart"></button><button id="quit">Tắt trình phát</button></div>
+        </div>
+      </details>
+      <details class="set" name="kn" id="set-key">
+        <summary><svg class="ic"><use href="#i-search"/></svg><span class="txt"><b>Tìm nhạc ngay trong app</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <form id="yt-key" class="line"><label class="field"><span>Khóa YouTube Data API</span><input type="password" name="key" autocomplete="off"></label><button class="main">Lưu</button></form>
+          <p class="dim">Khóa miễn phí, tạo tại console.cloud.google.com: bật YouTube Data API v3 rồi tạo API key. Google cho tìm 100 lượt mỗi ngày. Khóa chỉ lưu trên máy của bạn.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<aside id="now" aria-label="Đang phát">
+  <div id="top"><button id="where"><svg class="ic"><use href="#i-volume"/></svg><span id="where-text"></span></button><button id="desk" class="icon" aria-label="Màn hình để bàn"><svg class="ic"><use href="#i-desk"/></svg></button></div>
+  <div id="clock"><b></b><span></span></div>
+  <div id="stage"><div id="yt"></div><div id="cover"></div></div>
+  <svg id="vu" viewBox="0 0 360 150" role="img" aria-label="Mức âm thanh thật của laptop">
+    <defs>
+      <radialGradient id="paper" cx="50%" cy="105%" r="85%"><stop offset="0" stop-color="#fff3cf"/><stop offset=".55" stop-color="#f7e2ae"/><stop offset="1" stop-color="#dcbb74"/></radialGradient>
+      <clipPath id="vu-clip"><rect width="360" height="150" rx="10"/></clipPath>
+    </defs>
+    <g clip-path="url(#vu-clip)">
+      <rect class="paper" width="360" height="150" fill="url(#paper)"/>
+      <g id="vu-scale"></g>
+      <text id="vu-name" x="16" y="136"></text>
+      <text id="vu-note" x="344" y="136" text-anchor="end"></text>
+      <g id="needle"><path d="M180 196V40" /></g>
+      <path class="hub" d="M140 150a40 22 0 0 1 80 0z"/>
+    </g>
+  </svg>
+  <div id="track">
+    <div id="thumb"></div>
+    <div class="txt"><h1 id="title">Chưa có bài nào</h1><p id="artist" class="dim"></p></div>
+    <button id="like" class="icon" aria-label="Yêu thích"><svg class="ic"><use href="#i-heart"/></svg></button>
+    <button id="more" class="icon" aria-label="Lựa chọn khác cho bài này"><svg class="ic"><use href="#i-more"/></svg></button>
+  </div>
+  <div id="seekbar">
+    <div class="slide thin" id="seek-slide"><input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Vị trí trong bài"><i id="ab-mark" hidden></i></div>
+    <div class="times num"><span id="at">0:00</span><span id="total">0:00</span></div>
+  </div>
+  <div id="keys">
+    <button id="shuffle" class="icon" aria-label="Xáo trộn hàng chờ"><svg class="ic"><use href="#i-shuffle"/></svg></button>
+    <button id="prev" class="icon big" aria-label="Bài trước"><svg class="ic"><use href="#i-prev"/></svg></button>
+    <button id="toggle" aria-label="Phát"><svg class="ic"><use href="#i-play"/></svg></button>
+    <button id="next" class="icon big" aria-label="Bài sau"><svg class="ic"><use href="#i-next"/></svg></button>
+    <button id="loop" class="icon" aria-label="Lặp lại"><svg class="ic"><use href="#i-loop"/></svg></button>
+  </div>
+  <div id="vol">
+    <button id="down" class="icon" aria-label="Giảm âm lượng"><svg class="ic"><use href="#i-minus"/></svg></button>
+    <div class="slide fat" id="vol-slide"><input id="volume" type="range" min="0" max="100" aria-label="Âm lượng"><span class="lay"><span></span><b class="num"></b></span><span class="lay over" aria-hidden="true"><span></span><b class="num"></b></span></div>
+    <button id="up" class="icon" aria-label="Tăng âm lượng"><svg class="ic"><use href="#i-plus"/></svg></button>
+  </div>
+  <div id="tools">
+    <button id="t-sleep"><svg class="ic"><use href="#i-moon"/></svg><span>Hẹn giờ</span></button>
+    <button id="t-speed"><svg class="ic"><use href="#i-speed"/></svg><span>Tốc độ</span></button>
+    <button id="t-ab"><svg class="ic"><use href="#i-ab"/></svg><span>Lặp đoạn</span></button>
+  </div>
+  <div id="upnext"><h3>Tiếp theo</h3><ol class="songs"></ol></div>
+</aside>
+
+<div id="mini"><button id="mini-open" aria-label="Mở màn hình đang phát"><span id="mini-art"></span><span class="txt"><b id="mini-title"></b><small id="mini-artist"></small></span></button>
+  <button id="mini-toggle" class="icon big" aria-label="Phát"><svg class="ic"><use href="#i-play"/></svg></button><i id="mini-bar"></i></div>
+<dialog id="sheet"><div id="sheet-in"></div></dialog>
+<div id="toast" role="status" hidden><span></span><button></button></div>
+<audio id="audio"></audio>
+<audio id="hush" src="web/im-lang.wav" preload="none" loop></audio>
+<script src="web/may.js?v=1609bb9c"></script>
+<script src="web/app.js?v=1609bb9c"></script>
+</body>
+</html>
