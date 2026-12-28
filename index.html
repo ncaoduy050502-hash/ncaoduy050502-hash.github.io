@@ -14,9 +14,9 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="description" content="Trình phát nhạc cá nhân: dán link YouTube, tạo playlist, nghe ở bất cứ đâu.">
-<link rel="stylesheet" href="web/style.css?v=fbc2f5b3">
+<link rel="stylesheet" href="web/style.css?v=9decb615">
 </head>
-<body data-tab="now" class="web">
+<body data-tab="now" class="web site">
 <svg class="sprite" aria-hidden="true">
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L18.8 12z" fill="currentColor" stroke-linejoin="round"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="4"/></symbol>
@@ -57,7 +57,8 @@
   <symbol id="i-desk" viewBox="0 0 24 24"><path d="M3.500 6.500h17v11h-17zM9.500 9.700v4.600M13 9.700v4.600h1.500"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v8.500H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.500v-11M8.300 7 12 3.300 15.700 7M8 10.500H6v9.500h12v-9.500h-2"/></symbol>
-  <symbol id="i-link" viewBox="0 0 24 24"><path d="M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h2.500v2.500M19.500 13.500v6h-6"/></symbol>
+  <symbol id="i-group" viewBox="0 0 24 24"><path d="M4 5.5h13v8.500H4zM2.500 16.800h9M15.500 10.500h5.500v9.500h-5.500z"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h2.500v2.500M19.500 13.500v6h-6"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19l.8-3.800L16 5l3 3L8.800 18.200z"/></symbol>
 </svg>
 <div id="glow" aria-hidden="true"></div>
@@ -215,17 +216,39 @@
       </details>
     </div>
     <div class="group"><h3>Trình phát</h3>
+      <details class="set" name="kn" id="set-group">
+        <summary><svg class="ic"><use href="#i-group"/></svg><span class="txt"><b>Các máy của bạn</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
+        <div>
+          <div id="g-off">
+            <p>Nối mỗi máy một lần. Sau đó máy nào đang mở sẽ tự hiện ra để bạn chọn phát và điều khiển, khác mạng vẫn được, và các máy dùng chung một thư viện.</p>
+            <p id="g-problem" class="bad" role="status"></p>
+            <div class="acts"><button id="g-join" class="main"></button></div>
+          </div>
+          <div id="g-wait">
+            <p>Nhập mã này trên một máy đã nối, cũng ở mục Các máy của bạn:</p>
+            <b id="g-code"></b>
+            <p class="dim" role="status">Đang chờ. Mã tự đổi sau 9 phút.</p>
+            <div class="acts"><button id="g-cancel">Hủy</button></div>
+          </div>
+          <div id="g-on">
+            <ul id="g-list" class="songs"></ul>
+            <form id="g-add" class="line"><label class="field"><span>Nhập mã hiện trên máy mới</span><input name="code" inputmode="numeric" maxlength="7" autocomplete="off"></label><button class="main">Thêm</button></form>
+            <label class="field"><span>Tên máy này trong nhóm</span><input id="g-name" maxlength="40" autocomplete="off"></label>
+            <div class="acts"><button id="g-leave">Rời nhóm</button></div>
+          </div>
+        </div>
+      </details>
       <details class="set" name="kn" id="set-url">
         <summary><svg class="ic"><use href="#i-link"/></svg><span class="txt"><b>Mở trên máy khác</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
         <div>
-          <div class="pair"><div class="qr" id="url-qr"></div><div><p>Quét mã hoặc mở địa chỉ này. Máy mới bắt đầu với thư viện trống, chép bài sang bằng mục bên dưới.</p><ul id="urls" class="plain"></ul>
+          <div class="pair"><div class="qr" id="url-qr"></div><div><p>Quét mã hoặc mở địa chỉ này. Máy mới bắt đầu với thư viện trống, nối ở mục Các máy của bạn thì bài hát tự sang.</p><ul id="urls" class="plain"></ul>
             <p class="dim">Trên iPhone, bấm Chia sẻ rồi Thêm vào MH chính để mở như một app.</p></div></div>
         </div>
       </details>
       <details class="set" name="kn" id="set-copy">
         <summary><svg class="ic"><use href="#i-out"/></svg><span class="txt"><b>Chép thư viện</b><small></small></span><svg class="ic go"><use href="#i-back"/></svg></summary>
         <div>
-          <p>Thư viện nằm trong trình duyệt của máy này. Muốn có ở máy khác thì chép link rồi mở ở máy đó, hoặc dán vào mục Thêm nhạc.</p>
+          <p>Thư viện nằm trong trình duyệt của máy này. Máy đã nối ở mục Các máy của bạn thì tự có. Máy chưa nối thì chép link rồi mở ở máy đó, hoặc dán vào mục Thêm nhạc.</p>
           <form id="other" class="line"><label class="field"><span>Địa chỉ trang web</span><input type="url" name="url" placeholder="https://" autocomplete="off"></label><button>Lưu</button></form>
           <div class="acts"><a id="copy-go" class="btn main" target="_blank" rel="noopener" hidden></a><button id="copy-link" hidden>Chép link thư viện</button></div>
         </div>
@@ -311,7 +334,7 @@
 <div id="toast" role="status" hidden><span></span><button></button></div>
 <audio id="audio"></audio>
 <audio id="hush" src="web/im-lang.wav" preload="none" loop></audio>
-<script src="web/may.js?v=fbc2f5b3"></script>
-<script src="web/app.js?v=fbc2f5b3"></script>
+<script src="web/may.js?v=9decb615"></script>
+<script src="web/app.js?v=9decb615"></script>
 </body>
 </html>

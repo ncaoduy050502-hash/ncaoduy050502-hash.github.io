@@ -12,11 +12,13 @@ const ua = navigator.userAgent, ios = /iPhone|iPad/.test(ua) || (/Macintosh/.tes
 
 const me = Date.now().toString(36) + Math.random().toString(36).slice(2);
 let S = null, L = null, posAt = 0, heardAt = 0;
-const web = !!window.trangWeb, net = window.trangWeb || { fetch: (...a) => fetch(...a), EventSource: window.EventSource }; // web: trang đặt trên mạng, phần việc của laptop chạy ngay trong trang
+const site = !!window.trangWeb, net = window.trangWeb || { fetch: (...a) => fetch(...a), EventSource: window.EventSource }; // site: trang đặt trên mạng, có sẵn máy phát chạy trong trang
+let web = site; // đang dùng máy phát trong trang này; false khi đang điều khiển máy khác hoặc laptop
 const auto = new URLSearchParams(location.search).has('loa'); // cửa sổ do CHAY.bat mở tự nhận làm loa
-let speaker = auto || web, showPair = auto;
-const PLAYING = web ? 'Đang phát' : 'Đang phát trên laptop';
-$('name').value = store.get('ten') || (/iPhone/.test(ua) ? 'iPhone' : ios ? 'iPad' : /Android/.test(ua) ? 'Điện thoại Android' : 'Laptop');
+let speaker = auto || site, showPair = auto;
+const playingOn = () => (web ? 'Đang phát' : `Đang phát trên ${away ? nameOf(away) : 'laptop'}`);
+// Safari và app trên MH chính là hai máy riêng, nên đặt tên khác nhau
+$('name').value = store.get('ten') || (/iPhone/.test(ua) ? 'iPhone' : ios ? 'iPad' : /Android/.test(ua) ? 'Điện thoại Android' : site ? 'Trình duyệt máy tính' : 'Laptop') + (site && navigator.standalone === false && ios ? ' (Safari)' : '');
 
 // ---- Nói chuyện với laptop ----
 async function call(action, data = {}) {
@@ -24,7 +26,7 @@ async function call(action, data = {}) {
     const r = await net.fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id: me, ...data }) });
     if (r.status === 403) toast('Chỉ chủ máy mới điều khiển được.', 'Nhập mã PIN', pinSheet);
     return r.ok ? await r.json() : { failed: true };
-  } catch { return { failed: true }; }
+  } catch { if (away && !lost) { lost = true; alertBar(); } return { failed: true }; } // máy kia không trả lời
 }
 const hello = async () => {
   const r = await call('hello', { name: $('name').value, speaker, auto, visible: !document.hidden, fixed: ios });
@@ -35,7 +37,7 @@ let es = null, lost = false, born = null;
 function connect() {
   es?.close();
   es = new net.EventSource('/events?id=' + me);
-  const on = (name, fn) => es.addEventListener(name, e => { heardAt = Date.now(); fn(JSON.parse(e.data)); });
+  const on = (name, fn) => es.addEventListener(name, e => { heardAt = Date.now(); if (lost) { lost = false; alertBar(); } fn(JSON.parse(e.data)); });
   es.onopen = () => { lost = false; heardAt = Date.now(); hello(); };
   es.onerror = () => { lost = true; alertBar(); if (web && S) { S.playing = false; sync(); } }; // trang web: thẻ khác vừa giành quyền thì thẻ này im
   on('lib', d => { L = d; if (S) { renderLib(); render(); } carry(); });
@@ -45,11 +47,13 @@ function connect() {
     if (born !== now && !(speaker && d.target === me && d.playing)) { location.reload(); return; }
     const first = !S;
     S = d; posAt = performance.now(); if (first) renderLib(); render(); sync(); if (first) arrive();
+    const old = back && web && !S.playing && S.group.list.find(p => p.uid === back && p.online);
+    if (old) goTo(old.uid);
     if (speaker && !S.target) hello(); // loa cũ đã thoát: máy này nhận lại
     // Chưa ghép iPhone thì cửa sổ loa mở sẵn mã QR, một lần
     if (showPair && S.home.code) { showPair = false; if (!S.home.paired) { setTab('connect'); $('set-home').open = true; } }
   });
-  on('pos', d => { const was = S.ad; Object.assign(S, d); posAt = performance.now(); if (S.ad !== was) render(); });
+  on('pos', d => { const was = S.ad + '' + S.stuck; Object.assign(S, d); posAt = performance.now(); if (S.ad + '' + S.stuck !== was) render(); });
   on('lvl', d => { level = d; needleOn(); });
   on('fade', ms => { sleepFade = ms ? { end: Date.now() + ms, ms } : null; });
   on('close', () => { if (auto) window.close(); });
@@ -94,16 +98,19 @@ let hint = ''; // lời nhắc riêng của máy đang làm loa
 function alertBar() {
   const box = $('alert'), [p, b] = box.children;
   const say = (text, label, fn) => { box.hidden = false; p.textContent = text; b.hidden = !label; b.textContent = label || ''; b.onclick = fn; };
-  if (lost) return web ? say('Trang này đang mở ở một thẻ khác.', 'Dùng ở thẻ này', net.take) : say('Mất kết nối với laptop, đang thử lại.');
+  if (lost) return web || net.dead ? say('Trang này đang mở ở một thẻ khác.', 'Dùng ở thẻ này', net.take) : away ? say(`Chưa nối được với ${nameOf(away)}.`, 'Dùng máy này', () => goTo(null)) : say('Mất kết nối với laptop, đang thử lại.');
   if (!S) return;
   if (guest()) return say('Bạn đang là khách, thêm được bài nhưng chưa điều khiển được.', 'Nhập mã PIN', pinSheet);
   if (hint && active()) return say(hint);
+  if (S.playing && S.stuck && !active()) return say('Máy đang phát cần được chạm nút phát trên khung video một lần.');
   if (!S.target) return S.canOpen ? say('Laptop chưa mở loa.', 'Mở loa', () => { call('openSpeaker'); toast('Đang mở loa trên laptop'); }) : say('Chưa có máy nào làm loa.', 'Dùng máy này', playHere);
   if (S.playing && S.muted) return say('Laptop đang tắt tiếng.', 'Bật tiếng', () => call('mute', { on: false }));
   if (S.playing && S.volume === 0) return say('Âm lượng đang ở mức 0.', 'Đặt 25%', () => call('volume', { value: 25 }));
   if (S.silent) return say('Đang phát nhưng laptop chưa ra tiếng. Thử đổi đầu ra, hoặc xem Chrome có bị tắt tiếng trong Windows không.', 'Đổi đầu ra', whereSheet);
   if (S.update) return say('Laptop có bản mới.', 'Cập nhật', restart);
-  if (navigator.standalone === false && ios && !store.get('mh')) return say(web ? 'Bấm Chia sẻ, chọn Thêm vào MH chính. Trang sẽ mở như app và iPhone không tự xóa thư viện.' : 'Muốn mở như một app: bấm Chia sẻ, chọn Thêm vào MH chính.', 'Đã hiểu', () => { store.set('mh', '1'); alertBar(); });
+  const other = web && !S.playing && S.group.list.find(p => p.playing && p.uid !== S.group.me);
+  if (other) return say(`${other.name} đang phát ${other.song}.`, 'Điều khiển', () => goTo(other.uid));
+  if (navigator.standalone === false && ios && !store.get('mh')) return say(site ? 'Bấm Chia sẻ, chọn Thêm vào MH chính. Trang sẽ mở như app và iPhone không tự xóa thư viện.' : 'Muốn mở như một app: bấm Chia sẻ, chọn Thêm vào MH chính.', 'Đã hiểu', () => { store.set('mh', '1'); alertBar(); });
   box.hidden = true;
 }
 function restart() { call('restart'); toast('Đang cập nhật, nhạc không bị ngắt'); }
@@ -164,7 +171,7 @@ function playlistSheet(keys) {
 // ---- Hàng chờ và thư viện ----
 let dragging = false, view = null;
 const playSong = key => { call('enqueue', { keys: [key], where: 'now' }); if (guest()) toast('Đã thêm vào hàng chờ'); };
-const LISTS = [['liked', 'Yêu thích', 'heart'], ['mix', 'Trộn cho bạn', 'mix'], ['top', 'Nghe nhiều', 'top'], ['recent', 'Vừa nghe', 'clock'], ['all', 'Tất cả bài hát', 'library'], ['files', 'File trên laptop', 'folder']].filter(l => !web || l[0] !== 'files');
+const LISTS = [['liked', 'Yêu thích', 'heart'], ['mix', 'Trộn cho bạn', 'mix'], ['top', 'Nghe nhiều', 'top'], ['recent', 'Vừa nghe', 'clock'], ['all', 'Tất cả bài hát', 'library'], ['files', 'File trên laptop', 'folder']], shownLists = () => LISTS.filter(l => !web || l[0] !== 'files');
 const total = keys => keys.reduce((t, k) => t + (L.songs[k]?.duration || 0), 0);
 const count = keys => `${keys.length} bài${total(keys) >= 60 ? ', ' + span(total(keys)) : ''}`;
 const empty = (text, label, fn) => el('li', { className: 'empty' }, text, label && el('br'), label && el('button', { textContent: label, onclick: fn }));
@@ -183,11 +190,11 @@ function renderLib() {
   for (const id of ['q-shuffle', 'q-save', 'q-clear']) $(id).disabled = L.queue.length < (id === 'q-shuffle' ? 3 : 1);
   $('week').hidden = !L.days || L.week < 60; $('week').firstChild.textContent = `7 ngày qua bạn đã nghe ${span(L.week)}`;
   const shelf = (id, name, cover, keys) => el('li', {}, el('button', { onclick: () => openList(id) }, cover, el('span', { className: 'txt' }, el('b', { textContent: name }), el('small', { textContent: count(keys) }))));
-  $('lists').replaceChildren(...LISTS.map(([id, name, ic]) => shelf(id, name, el('span', { className: 'art' }, icon(ic)), L.lists[id])));
+  $('lists').replaceChildren(...shownLists().map(([id, name, ic]) => shelf(id, name, el('span', { className: 'art' }, icon(ic)), L.lists[id])));
   $('playlists').replaceChildren(...(L.playlists.length ? L.playlists.map(p => shelf(p.id, p.name, art(p.keys[0]), p.keys)) : [empty('Chưa có playlist. Tạo một cái, hoặc dán link playlist YouTube ở mục Thêm nhạc.')]));
   renderHits(); renderDetail(); renderStats(); renderFound(); renderNext(); mark();
   const pick = $('alarm').elements.list, was = pick.value;
-  pick.replaceChildren(...LISTS.map(([id, name]) => new Option(name, id)), ...L.playlists.map(p => new Option(p.name, p.id)));
+  pick.replaceChildren(...shownLists().map(([id, name]) => new Option(name, id)), ...L.playlists.map(p => new Option(p.name, p.id)));
   pick.value = was || S?.alarm.list || 'liked';
 }
 function mark() { // tô bài đang phát
@@ -289,7 +296,7 @@ function renderFound() {
   $('found').replaceChildren(...mine, ...(results || []).map(foundRow));
 }
 function foundRow(song) {
-  const add = where => { call('addFound', { song, where }); toast(where === 'now' && !guest() ? PLAYING : 'Đã thêm vào hàng chờ'); };
+  const add = where => { call('addFound', { song, where }); toast(where === 'now' && !guest() ? playingOn() : 'Đã thêm vào hàng chờ'); };
   return el('li', { className: 'song' }, el('button', { className: 'song-main', onclick: () => add('now') }, art('yt:' + song.id), el('span', { className: 'txt' }, el('b', { textContent: song.title }), el('small', { textContent: [song.artist, clock(song.duration)].join(', ') }))),
     el('button', { className: 'icon', ariaLabel: 'Thêm vào hàng chờ: ' + song.title, onclick: () => add('end') }, icon('plus')));
 }
@@ -311,7 +318,7 @@ $('add').onsubmit = async e => {
   if (r.added) { $('links').value = ''; renderFound(); }
   if (r.list && !r.added) importList(r.list);
   else if (r.list) toast(`Đã thêm ${r.added} bài. Link này thuộc một playlist.`, 'Nhập cả playlist', () => importList(r.list));
-  else if (r.added) toast(where === 'now' && !guest() ? PLAYING : `Đã thêm ${r.added} bài vào hàng chờ`);
+  else if (r.added) toast(where === 'now' && !guest() ? playingOn() : `Đã thêm ${r.added} bài vào hàng chờ`);
 };
 $('paste').onclick = async () => {
   const text = await navigator.clipboard.readText().catch(() => '');
@@ -347,8 +354,8 @@ function render() {
   for (const id of ['toggle', 'mini-toggle']) { setIcon($(id), S.playing ? 'pause' : 'play'); $(id).ariaLabel = S.playing ? 'Tạm dừng' : 'Phát'; }
   $('like').ariaPressed = !!c?.liked; $('like').disabled = $('more').disabled = !c;
   const [ic, say] = LOOPS[S.loop]; setIcon($('loop'), ic); $('loop').ariaLabel = say; $('loop').ariaPressed = S.loop !== 'off';
-  b.toggle('fixed-vol', !!t?.fixed); b.toggle('guest', guest()); b.toggle('yt', active() && c?.type === 'yt'); b.toggle('no-vu', !S.laptop || !S.outputs); b.toggle('quiet', !S.playing || S.muted);
-  $('where-text').textContent = t ? (S.laptop && S.outputs ? `${t.name}, ${output().name}` : t.name) : 'Chưa có loa';
+  b.toggle('fixed-vol', !!t?.fixed); b.toggle('guest', guest()); b.toggle('yt', active() && c?.type === 'yt'); b.toggle('web', web); b.toggle('far', !!away); b.toggle('no-vu', !!away || !S.laptop || !S.outputs); b.toggle('quiet', !S.playing || S.muted);
+  $('where-text').textContent = away ? nameOf(away) + (S.laptop && S.outputs ? ', ' + output().name : '') : t ? (S.laptop && S.outputs ? `${t.name}, ${output().name}` : t.name) : 'Chưa có loa';
   setIcon($('where'), t && !t.local ? 'phone' : S.laptop && S.outputs ? output().icon : 'volume');
   $('vu-name').textContent = S.outputs ? output().name : '';
   if (!held.volume) paintVolume(S.volume);
@@ -395,7 +402,7 @@ function slide(box, input, { relative, move, end }) {
   input.oninput = () => { move(+input.value); end(+input.value); }; // bàn phím
 }
 let volSent = 0, volTimer;
-const sendVolume = v => { clearTimeout(volTimer); const wait = 60 - (Date.now() - volSent); volTimer = setTimeout(() => { volSent = Date.now(); call('volume', { value: Math.round(v) }); }, Math.max(0, wait)); };
+const sendVolume = v => { clearTimeout(volTimer); const wait = (away ? 250 : 60) - (Date.now() - volSent); volTimer = setTimeout(() => { volSent = Date.now(); call('volume', { value: Math.round(v) }); }, Math.max(0, wait)); };
 slide($('vol-slide'), $('volume'), { relative: true, move: v => { v = Math.min(S.limit, Math.round(v)); paintVolume(v); sendVolume(v); }, end: sendVolume });
 slide($('seek-slide'), $('seek'), {
   move: v => { $('at').textContent = clock(v); $('seek').value = v; $('seek-slide').style.setProperty('--p', v / (S.duration || 1) * 100 + '%'); },
@@ -505,8 +512,40 @@ async function playHere() {
   setTab('now'); // để thấy khung video
   await hello(); call('target', { device: me });
 }
+// ---- Nhóm máy: chọn máy phát, chuyển nhạc qua lại ----
+let away = null, back = site && store.get('dieu-khien'); // away: máy đang điều khiển, null là máy này; back: máy điều khiển ở lần mở trước
+setTimeout(() => { back = null; }, 8000);
+const nameOf = uid => net.group().list.find(p => p.uid === uid)?.name || 'máy kia';
+function goTo(uid) {
+  away = uid; back = null; net.to(uid); web = !uid; speaker = web; hint = ''; born = null; lost = false;
+  store.set('dieu-khien', uid || '');
+  connect();
+}
+async function playOn(uid) { // đang phát thì chuyển nhạc sang máy đó, nghe tiếp đúng chỗ; đang dừng thì chỉ chuyển sang điều khiển
+  const from = away, c = S.playing && cur(), keys = L.queue.map(q => q.key).filter(k => k.startsWith('yt:'));
+  const data = c?.type === 'yt' && { songs: keys.map(k => { const s = L.songs[k]; return [k.slice(3), s.title, s.artist, s.duration]; }), now: c.src, position: posNow(), go: true };
+  if (data && uid) await call('pause');
+  goTo(uid);
+  if (!data) { if (uid) toast(c ? 'File trên laptop không chuyển sang máy khác được' : `Đang điều khiển ${nameOf(uid)}`); return; }
+  const done = call('take', data); // về máy này thì phát ngay trong lần chạm, iPhone mới cho ra tiếng
+  if (!uid) net.ask(from, 'pause').catch(() => {});
+  toast((await done).failed ? 'Chưa chuyển được, thử lại' : `Đã chuyển sang ${uid ? nameOf(uid) : 'máy này'}`);
+}
+if (site) net.home = () => goTo(null);
+const openGroup = () => { setTab('connect'); $('set-group').open = true; };
+const doing = p => (p.playing ? 'Đang phát: ' + p.song : p.away ? 'Đang điều khiển máy khác' : p.online ? 'Đang mở' : 'Chưa mở');
+function siteSheet() {
+  const g = net.group(), here = away && S.playing;
+  openSheet(title('Phát ở đâu'),
+    opt(ios ? 'phone' : 'laptop', thisName(), () => { if (away) playOn(null); }, { on: !away, sub: here ? `Nghe tiếp ở đây, ${nameOf(away)} dừng` : '' }),
+    ...g.list.filter(p => p.uid !== g.me).map(p => Object.assign(opt(p.kind === 'phone' ? 'phone' : 'laptop', p.name, () => { if (p.uid !== away) playOn(p.uid); }, { on: p.uid === away, sub: p.online && !p.playing && S.playing && p.uid !== away ? 'Chuyển nhạc đang nghe sang đây' : doing(p) }), { disabled: !p.online })),
+    here && opt('close', `Thôi điều khiển ${nameOf(away)}`, () => goTo(null), { sub: 'Nhạc ở đó vẫn phát tiếp' }),
+    !g.on && opt('plus', 'Nối máy khác', openGroup, { sub: 'Để phát và điều khiển trên máy đó' }),
+    !g.on && S.other && opt('laptop', 'Laptop ở nhà', () => window.open(S.other, '_blank', 'noopener'), { sub: 'Cần cùng Wi-Fi và laptop đang bật' }),
+    away && S.outputs && title('Đầu ra của laptop'), ...(away ? outputRows() : []), away && S.outputs && opt(S.muted ? 'volume' : 'mute', S.muted ? 'Bật lại tiếng laptop' : 'Tắt tiếng laptop', () => call('mute', { on: !S.muted })));
+}
 function whereSheet() {
-  if (web) { openSheet(title('Phát ở đâu'), opt(ios ? 'phone' : 'laptop', thisName(), () => {}, { on: true }), opt('laptop', 'Laptop ở nhà', () => window.open(S.other, '_blank', 'noopener'), { on: false, sub: 'Cần cùng Wi-Fi và laptop đang bật' })); return; }
+  if (site) { siteSheet(); return; }
   // cửa sổ laptop mới nhất, phòng khi cửa sổ cũ vừa tải lại còn trong danh sách
   const there = S.devices.findLast(d => d.local && d.speaker), others = S.devices.filter(d => d.speaker && !d.local && d.id !== me), mine = S.devices.find(d => d.id === me);
   openSheet(title('Phát ở đâu'),
@@ -515,7 +554,7 @@ function whereSheet() {
     ...others.map(d => opt('phone', d.name, () => call('target', { device: d.id }), { on: d.id === S.target })),
     S.outputs && title('Đầu ra của laptop'), ...outputRows(), S.outputs && opt(S.muted ? 'volume' : 'mute', S.muted ? 'Bật lại tiếng laptop' : 'Tắt tiếng laptop', () => call('mute', { on: !S.muted })));
 }
-$('where').onclick = () => { if (!guest() && (!web || S.other)) whereSheet(); };
+$('where').onclick = () => { if (S && !guest()) whereSheet(); };
 
 // ---- Mục Kết nối ----
 const drawn = {};
@@ -537,10 +576,10 @@ const copyRow = (name, link) => el('div', { className: 'copy' }, name && el('spa
 // ---- Chép thư viện sang nơi khác bằng một link: laptop ở nhà, trang web, máy khác ----
 const bagIn = text => /#nhap=([\w-]+)/.exec(text)?.[1], tail = code => code.length + code.slice(-16);
 const AT_HOME = /^http:\/\/([\w-]+\.local|(10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+)(:\d+)?\/$/; // link có thể do người khác gửi: chỉ nhận địa chỉ laptop trong mạng nhà
-const myUrl = () => (web ? location.origin + location.pathname : S.urls[0] + '/');
+const myUrl = () => (site ? location.origin + location.pathname : S.urls[0] + '/');
 async function pack() {
   const ids = keys => keys.filter(k => k.startsWith('yt:')).map(k => k.slice(3)); // file trên laptop không chép theo link được
-  const data = { songs: ids(L.lists.all).map(id => { const s = L.songs['yt:' + id]; return [id, s.title, s.artist, s.duration, s.liked ? 1 : 0]; }), playlists: L.playlists.map(p => [p.name, ids(p.keys)]), queue: ids(L.queue.map(q => q.key)), home: web ? S.other : myUrl() };
+  const data = { songs: ids(L.lists.all).map(id => { const s = L.songs['yt:' + id]; return [id, s.title, s.artist, s.duration, s.liked ? 1 : 0]; }), playlists: L.playlists.map(p => [p.name, ids(p.keys)]), queue: ids(L.queue.map(q => q.key)), home: site ? S.other : myUrl() };
   const zip = await new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
   return btoa(Array.from(new Uint8Array(zip), b => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
@@ -553,7 +592,7 @@ async function receive(code) {
   try { data = await unpack(code); if (!Array.isArray(data.songs)) throw 0; } catch { toast('Link thư viện bị thiếu hoặc hỏng, hãy chép lại'); return; }
   store.set('nhap', tail(code)); // mở lại đúng link này thì không hỏi nữa
   openSheet(title('Chép thư viện vào đây?'), el('p', { className: 'dim', textContent: `${data.songs.length} bài${data.playlists?.length ? `, ${data.playlists.length} playlist` : ''}. Bài đang có ở đây vẫn giữ nguyên.` }),
-    opt('library', 'Chép vào', async () => { const r = await call('merge', data); if (web && AT_HOME.test(data.home)) call('other', { url: data.home }); toast(r.failed ? 'Chưa chép được, thử lại' : r.added ? `Đã thêm ${r.added} bài` : 'Ở đây đã có đủ các bài này'); if (r.added) { openList(null); setTab('library'); } }), opt('close', 'Bỏ qua', () => {}));
+    opt('library', 'Chép vào', async () => { const r = await call('merge', data); if (site && AT_HOME.test(data.home)) call('other', { url: data.home }); toast(r.failed ? 'Chưa chép được, thử lại' : r.added ? `Đã thêm ${r.added} bài` : 'Ở đây đã có đủ các bài này'); if (r.added) { openList(null); setTab('library'); } }), opt('close', 'Bỏ qua', () => {}));
 }
 const arrive = () => { const code = bagIn(location.hash); if (code && store.get('nhap') !== tail(code)) receive(code); };
 addEventListener('hashchange', arrive);
@@ -568,9 +607,9 @@ function carry() {
 async function renderCopy() {
   if (!S || !L || !$('set-copy').open) return;
   const code = await pack(), go = $('copy-go');
-  go.hidden = !S.other; go.href = S.other + '#nhap=' + code; go.textContent = web ? 'Chép sang laptop ở nhà' : 'Mở trang web với thư viện này';
-  const share = ios && navigator.share, url = (web ? myUrl() : S.other) + '#nhap=' + code, link = $('copy-link');
-  link.hidden = !web && !S.other; link.textContent = share ? 'Gửi link thư viện' : 'Chép link thư viện'; link.onclick = () => (share ? navigator.share({ url }).catch(() => {}) : copy(url));
+  go.hidden = !S.other; go.href = S.other + '#nhap=' + code; go.textContent = site ? 'Chép sang laptop ở nhà' : 'Mở trang web với thư viện này';
+  const share = ios && navigator.share, url = (site ? myUrl() : S.other) + '#nhap=' + code, link = $('copy-link');
+  link.hidden = !site && !S.other; link.textContent = share ? 'Gửi link thư viện' : 'Chép link thư viện'; link.onclick = () => (share ? navigator.share({ url }).catch(() => {}) : copy(url));
 }
 
 const DAYS = [[1, 'T2'], [2, 'T3'], [3, 'T4'], [4, 'T5'], [5, 'T6'], [6, 'T7'], [0, 'CN']];
@@ -585,7 +624,7 @@ document.querySelectorAll('.set').forEach(d => d.addEventListener('toggle', () =
 const setIf = (input, key, v) => { if (document.activeElement !== input) input[key] = v; };
 function renderConnect() {
   if (!S || !L) return;
-  const h = S.home, a = S.alarm, last = S.edition, urls = web ? [myUrl()] : S.urls; // laptop chưa mở lại CHAY.bat thì chưa có các mục mới
+  const h = S.home, a = S.alarm, last = S.edition, urls = site ? [myUrl()] : S.urls; // laptop chưa mở lại CHAY.bat thì chưa có các mục mới
   note('set-home', h.error ? 'Chưa chạy được' : h.paired ? 'Đã ghép với app Nhà' : 'Chưa ghép, làm một lần');
   note('set-watch', 'Chọn bài và xoay núm chỉnh tiếng'); $('set-watch').hidden = !last;
   note('set-lock', locked ? 'Đang bật' : 'Đang tắt');
@@ -594,7 +633,8 @@ function renderConnect() {
   note('set-sound', S.outputs ? output().name + (S.limit < 100 ? `, không quá ${S.limit}%` : '') : '');
   note('set-alarm', a.on ? `${a.time}, ${a.days.length === 7 ? 'mỗi ngày' : DAYS.filter(d => a.days.includes(d[0])).map(d => d[1]).join(' ')}` : 'Đang tắt');
   note('set-url', urls[0].replace(/^https?:\/\/|\/$/g, ''));
-  note('set-copy', web ? 'Sang máy khác bằng một link' : S.other ? S.other.replace(/^https?:\/\/|\/$/g, '') : 'Nghe ở đâu cũng được, không cần laptop bật'); $('set-copy').hidden = S.other === undefined; setIf($('other').elements.url, 'value', S.other || '');
+  renderGroup();
+  note('set-copy', site ? 'Sang máy khác bằng một link' : S.other ? S.other.replace(/^https?:\/\/|\/$/g, '') : 'Nghe ở đâu cũng được, không cần laptop bật'); $('set-copy').hidden = S.other === undefined || !!machines()?.on; setIf($('other').elements.url, 'value', S.other || '');
   note('set-pin', S.pin ? 'Đang bật, khách chỉ thêm được bài' : 'Đang tắt'); $('set-pin').hidden = !last;
   note('set-laptop', S.update ? 'Có bản mới' : S.autorun ? 'Tự chạy khi mở laptop' : 'Tự chạy, không ngủ, tắt trình phát');
   note('set-key', S.hasKey ? 'Gõ tên bài ở mục Thêm nhạc' : 'Chưa có khóa YouTube');
@@ -621,6 +661,32 @@ function renderConnect() {
     $('commands').replaceChildren(...[['Phát, dừng', 'phat-dung'], ['Bài sau', 'bai-sau'], ['Bài trước', 'bai-truoc'], ['Tăng tiếng', 'tang'], ['Giảm tiếng', 'giam'], ['Tắt tiếng', 'tat-tieng'], ['Đặt mức', 'am-luong?muc='], ['Yêu thích', 'thich'], ['Tắt sau 30’', 'ngu?phut=30'], ['Đang phát gì', 'dang-phat']].map(([n, c]) => copyRow(n, base + c)));
   }
 }
+// Nhóm máy: trên trang web luôn là máy phát trong trang này, kể cả khi đang điều khiển máy khác
+const machines = () => (site ? net.group() : S.group), own = (action, data) => (site ? net.here(action, data) : call(action, data)).catch(() => ({ failed: true }));
+function renderGroup() {
+  const g = machines(), others = g?.list.filter(p => p.uid !== g.me) || [];
+  $('set-group').hidden = !g; // laptop bản cũ, hoặc khách chưa nhập mã PIN
+  if (!g) return;
+  note('set-group', g.code ? 'Đang chờ nhập mã' : !g.on ? 'Phát và điều khiển qua lại' : others.length ? `${others.filter(p => p.online).length} trên ${others.length} máy khác đang mở` : 'Chưa có máy nào khác');
+  $('g-off').hidden = g.on || !!g.code; $('g-wait').hidden = !g.code; $('g-on').hidden = !g.on;
+  $('g-problem').textContent = g.problem; $('g-code').textContent = g.code ? g.code.slice(0, 3) + ' ' + g.code.slice(3) : '';
+  $('g-join').textContent = site ? 'Nối máy này' : 'Nối laptop này'; setIf($('g-name'), 'value', g.name || '');
+  $('g-list').replaceChildren(...g.list.map(p => {
+    const mine = p.uid === g.me, info = [icon(p.kind === 'phone' ? 'phone' : 'laptop'), el('span', { className: 'txt' }, el('b', { textContent: p.name + (mine && site ? ' (máy này)' : '') }), el('small', { textContent: mine && !p.playing ? 'Đang mở' : doing(p) }))];
+    return el('li', { className: 'song' + (p.online ? '' : ' off') }, site && !mine && p.online ? el('button', { className: 'song-main', onclick: () => { if (p.uid !== away) playOn(p.uid); setTab('now'); } }, ...info) : el('div', { className: 'song-main' }, ...info),
+      !mine && el('button', { className: 'icon', ariaLabel: `Gỡ ${p.name} khỏi nhóm`, onclick: () => openSheet(title(`Gỡ ${p.name}?`), el('p', { className: 'dim', textContent: 'Máy đó không còn thấy và điều khiển các máy khác. Muốn dùng lại thì ghép bằng mã mới.' }), opt('trash', 'Gỡ khỏi nhóm', async () => { const r = await own('groupRemove', { uid: p.uid }); toast(r.failed ? 'Chưa gỡ được, thử lại' : `Đã gỡ ${p.name}`); }), opt('close', 'Thôi', () => {})) }, icon('trash')));
+  }));
+}
+$('g-join').onclick = async e => { e.target.disabled = true; await own('groupJoin', site ? { name: $('name').value, kind: ios || /Android/.test(ua) ? 'phone' : 'laptop' } : { name: 'Laptop', kind: 'laptop' }); setTimeout(() => { e.target.disabled = false; }, 1500); };
+$('g-cancel').onclick = () => own('groupCancel');
+$('g-add').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target.elements.code, r = await own('groupPair', { code: f.value });
+  if (r.ok) f.value = '';
+  toast(r.ok ? `Đã thêm ${r.name}` : r.bad ? 'Mã gồm 6 số' : r.wrong ? 'Mã không đúng hoặc đã hết hạn. Xem lại mã trên máy kia.' : 'Chưa kết nối được, thử lại');
+};
+$('g-name').onchange = e => { own('groupName', { name: e.target.value }); if (site) { $('name').value = e.target.value; store.set('ten', e.target.value); if (web) hello(); } };
+$('g-leave').onclick = () => openSheet(title('Rời nhóm?'), el('p', { className: 'dim', textContent: `${site ? 'Máy này' : 'Laptop'} sẽ không thấy và không điều khiển được các máy khác nữa. Thư viện ở đây vẫn giữ nguyên.` }), opt('close', 'Rời nhóm', () => { if (away) goTo(null); own('groupRemove', { uid: machines().me }); }), opt('back', 'Ở lại', () => {}));
 $('home-reset').onclick = () => { call('homeReset'); toast('Hãy xóa Laptop nhạc trong app Nhà rồi ghép lại'); };
 $('pin').onsubmit = async e => { e.preventDefault(); const f = e.target.elements.pin, r = await call('setPin', { pin: f.value }); if (r.ok) f.value = ''; toast(r.ok ? 'Đã khóa. Máy khác cần mã này để điều khiển.' : 'Mã PIN cần 4 đến 8 số'); };
 $('pin-off').onclick = async () => { const r = await call('setPin', { pin: '' }); if (r.ok) toast('Đã bỏ khóa'); };
@@ -713,7 +779,7 @@ function setLevel() {
 function sync() {
   if (!S || !L) return;
   const c = cur(), on = active();
-  if (!on || !c) { audio.pause(); if (ytReady && [1, 3].includes(yt.getPlayerState())) yt.pauseVideo(); loaded = null; return; }
+  if (!on || !c) { audio.pause(); if (ytReady && ![0, 2, 5].includes(yt.getPlayerState())) yt.pauseVideo(); loaded = null; return; }
   const jump = S.seek !== seekSeen;
   if (c.type === 'yt') {
     audio.pause();
@@ -754,7 +820,7 @@ setInterval(() => {
     if (text !== hint) { hint = text; alertBar(); }
     now.position = S.position; now.duration ||= S.duration;
   }
-  call('position', { item: c.id, seek: seekSeen, ...now, ad });
+  call('position', { item: c.id, seek: seekSeen, ...now, ad, stuck: waiting && !!hint });
 }, 200);
 // Danh sách video trong một playlist, đọc bằng trình phát chính thức
 async function readPlaylist(list) {

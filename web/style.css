@@ -180,12 +180,23 @@ body.fixed-vol #vol > * { display: none; }
 body.fixed-vol #vol::before { content: "Chỉnh tiếng bằng nút bên hông iPhone"; }
 
 /* Khách: xem và thêm bài, không có nút điều khiển */
-body.guest :is(#keys, #vol, #tools, #like, #more, #mini-toggle, .grip, .song > .icon:not([data-page=add] *), .head .acts, .sub button, .group.owner, #set-pin, #set-laptop, #set-key, #set-copy, #add button[value=now]) { display: none; }
+body.guest :is(#keys, #vol, #tools, #like, #more, #mini-toggle, .grip, .song > .icon:not([data-page=add] *), .head .acts, .sub button, .group.owner, #set-pin, #set-laptop, #set-key, #set-copy, #set-group, #add button[value=now]) { display: none; }
 body.guest #seek-slide { pointer-events: none; }
 body.guest #set-url { border-radius: var(--r); }
 
+/* Nhóm máy */
+#g-on > * + *, #g-off > * + *, #g-wait > * + * { margin-top: 12px; }
+#g-code { display: block; font-size: 2.6rem; font-weight: 800; letter-spacing: .04em; line-height: 1.2; color: var(--den); font-variant-numeric: tabular-nums; }
+#g-list .song-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 52px; padding: 0; }
+#g-list .off { color: var(--mo); }
+.bad { color: var(--loi); }
+.bad:empty { display: none; }
+.opt:disabled { opacity: .45; }
+body.far #where { box-shadow: inset 0 0 0 1px var(--den); }
+body.far #set-where, body.site #other { display: none; }
+
 /* Trang web: không có laptop nên bỏ các phần chỉ laptop làm được */
-body.web :is(#vu, .group.owner, .group > h3, #set-pin, #set-laptop, #other) { display: none; }
+body.web :is(#vu, .group.owner, .group > h3, #set-pin, #set-laptop) { display: none; }
 body.web .group > h3 + .set { border-radius: var(--r) var(--r) 0 0; }
 
 /* Màn hình để bàn: nền đen, đồng hồ lớn, nút to. Nằm ngang chia hai cột */

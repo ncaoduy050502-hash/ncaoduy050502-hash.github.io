@@ -3,7 +3,283 @@
 // Tệp này do tao-trang-web.js tạo ra, đừng sửa tay.
 (() => {
   const BOX = 'trinh-phat-nhac', none = () => {};
-  let serve, saveNow = none, draft = '', dead = false;
+  let serve, saveNow = none, draft = '', dead = false, group = null, far = null; // far: máy khác trong nhóm mà trang này đang điều khiển
+  const makeGroup = (module => {
+// Nhóm máy: các máy đã ghép thấy nhau, điều khiển nhau và dùng chung thư viện, khác mạng vẫn được.
+// Chạy y như nhau trong server.js trên laptop và trong trang web. Tin nhắn đi qua Firebase Realtime Database của chủ máy,
+// luật ở đó chỉ cho máy đã ghép đọc và ghi. Khóa dưới đây là khóa công khai của trang web, không phải mật khẩu.
+const KEY = 'AIzaSyBOu6oeLM_fMdlRvMOjSC4MCpMdLHHRlG4';
+const DB = (typeof process === 'object' && process.env.NHOM_DB) || 'https://trinh-phat-nhac-default-rtdb.asia-southeast1.firebasedatabase.app/';
+const SIGNUP = (typeof process === 'object' && process.env.NHOM_VAO) || 'https://identitytoolkit.googleapis.com/v1/accounts:signUp';
+const RENEW = (typeof process === 'object' && process.env.NHOM_LAI) || 'https://securetoken.googleapis.com/v1/token';
+const BEAT = 25000, GONE = 70000; // mỗi 25 giây báo một lần, im quá 70 giây coi như đã tắt
+const TIME = { '.sv': 'timestamp' };
+
+const rand = n => Array.from({ length: n }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+// Dấu ngắn của thư viện, để biết máy kia có gì mới mà chưa cần tải về
+const digest = text => { let h = 5381; for (let i = 0; i < text.length; i++) h = (Math.imul(h, 33) ^ text.charCodeAt(i)) >>> 0; return h.toString(36) + '-' + text.length; };
+const put = (tree, at, v) => {
+  const keys = at.split('/').filter(Boolean), last = keys.pop();
+  if (!last) return v || {};
+  let o = tree;
+  for (const k of keys) o = o[k] ??= {};
+  if (v === null) delete o[last]; else o[last] = v;
+  return tree;
+};
+
+// Chạy một yêu cầu ngay trong chương trình, như thể nó đến từ chính máy này
+function inside(handler, url, { headers = {}, body } = {}, reply, push = () => {}) {
+  const on = {}, head = {}; let status = 200;
+  const req = { method: body === undefined ? 'GET' : 'POST', url, headers: { host: 'localhost', ...(body !== undefined && { 'content-type': 'application/json' }), ...headers }, socket: { remoteAddress: '127.0.0.1' }, on(name, fn) { on[name] = fn; return req; }, destroy() {} };
+  const res = {
+    writableLength: 0, headersSent: false, destroy() {}, write: push,
+    on(name, fn) { if (name === 'finish') setTimeout(fn, 500); }, // lệnh tắt: để câu trả lời kịp đi rồi mới tắt
+    setHeader(k, v) { head[k] = v; }, writeHead(code, more) { status = code; Object.assign(head, more); res.headersSent = true; return res; },
+    end(text = '') { reply?.(status, text, head); return res; },
+  };
+  handler(req, res); on.data?.(body ?? ''); on.end?.();
+  return () => on.close?.();
+}
+
+// Đọc một luồng tin cho tới khi nó đứt. Trình duyệt dùng EventSource, vì Safari giữ lại các mẩu tin nhỏ nếu đọc bằng fetch; Node chưa có nên tự đọc
+async function read(url, signal, news) {
+  if (typeof EventSource === 'function') return new Promise(done => {
+    const es = new EventSource(url), end = () => { es.close(); done(); };
+    for (const name of ['put', 'patch', 'keep-alive', 'cancel', 'auth_revoked']) es.addEventListener(name, e => news(name, e.data));
+    es.onerror = end; signal.addEventListener('abort', end);
+  });
+  const r = await fetch(url, { headers: { Accept: 'text/event-stream' }, signal });
+  if (!r.ok) return;
+  const decode = new TextDecoder(); let rest = '';
+  for await (const chunk of r.body) {
+    const parts = (rest + decode.decode(chunk, { stream: true })).split('\n\n'); rest = parts.pop();
+    for (const part of parts) { const [, name, data] = /^event: (\S+)\ndata: ([^]*)$/.exec(part) || []; if (name) news(name, data); }
+  }
+}
+
+module.exports = ({ saved, save, changed, serve, now: playingNow, bag, take, called }) => {
+  let me = saved() || {}; // { uid, refresh, group, name, kind }
+  let token = '', until = 0, skew = 0, code = null, problem = '', tree = {}, shown = '', lines = [], timers = [], over = false;
+  const base = () => `nhom/${me.group}`, keep = more => { me = { ...me, ...more }; if (!over) save(me); };
+  const clock = () => Date.now() + skew;
+  const online = p => !!p && clock() - (p.luc || 0) < GONE;
+
+  // ---- Nói chuyện với Firebase ----
+  let signing = null;
+  const auth = () => (Date.now() < until ? token : signing ??= sign().finally(() => { signing = null; }));
+  async function sign() {
+    const r = me.refresh ? await fetch(`${RENEW}?key=${KEY}`, { method: 'POST', signal: AbortSignal.timeout(10000), body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: me.refresh }) })
+      : await fetch(`${SIGNUP}?key=${KEY}`, { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: '{"returnSecureToken":true}' });
+    const j = await r.json();
+    if (!r.ok) {
+      if (me.refresh && r.status === 400) { stop(); keep({ uid: null, refresh: null, group: null }); show(); } // tài khoản ẩn danh đã bị xóa: phải nối lại
+      throw new Error(j.error?.message || 'Firebase ' + r.status);
+    }
+    keep({ uid: j.localId || j.user_id, refresh: j.refreshToken || j.refresh_token });
+    token = j.idToken || j.id_token; until = Date.now() + ((j.expiresIn || j.expires_in) - 300) * 1000;
+    return token;
+  }
+  async function db(method, at, value, { keepalive, echo } = {}) {
+    const write = method !== 'GET';
+    // Gửi kiểu POST đơn giản kèm tên lệnh trong địa chỉ thì trình duyệt không phải hỏi trước, nhanh gấp đôi
+    const r = await fetch(`${DB}${at}.json?auth=${await auth()}${write ? `${echo ? '' : '&print=silent'}&x-http-method-override=${method}` : ''}`, { signal: AbortSignal.timeout(10000), ...(write && { method: 'POST', body: JSON.stringify(value ?? null), keepalive }) });
+    if (!r.ok) throw Object.assign(new Error('Firebase ' + r.status), { denied: r.status === 401 || r.status === 403 });
+    return r.status === 204 ? null : r.json();
+  }
+  const quiet = (...a) => db(...a).catch(() => {});
+  function listen(at, got, refused) { // luồng tin thời gian thực, tự nối lại khi rớt mạng
+    let on = true, open = false, hurry = false, halt = null, heard = 0, skip = () => {};
+    const guard = setInterval(() => { if (halt && Date.now() - heard > (open ? 45000 : 10000)) halt.abort(); }, 5000); // Firebase gửi nhịp 30 giây một lần
+    const news = (name, data) => {
+      heard = Date.now(); open = true;
+      if (!on) return;
+      if (name === 'put') { const m = JSON.parse(data); got(m.path, m.data); }
+      else if (name === 'patch') { const m = JSON.parse(data); for (const k in m.data) got(m.path.replace(/\/?$/, '/') + k, m.data[k]); }
+      else if (name === 'auth_revoked' || name === 'cancel') { until = 0; halt.abort(); }
+    };
+    (async () => {
+      for (let pause = 1000; on; pause = open ? 1000 : Math.min(pause * 2, 5000)) {
+        halt = new AbortController(); heard = Date.now(); open = false;
+        try { await read(`${DB}${at}.json?auth=${await auth()}`, halt.signal, news); } catch { /* rớt mạng, hết hạn hoặc tự ngắt: nối lại bên dưới */ }
+        if (on && !open) refused?.(); // chưa nhận được gì đã đóng: có thể vì không còn quyền
+        if (on && !hurry) await new Promise(done => { skip = done; setTimeout(done, pause); });
+        hurry = false;
+      }
+    })();
+    return { stop() { on = false; clearInterval(guard); halt?.abort(); skip(); }, kick() { hurry = true; halt?.abort(); skip(); } };
+  }
+
+  // ---- Vào nhóm bằng mã 6 số ----
+  async function join({ name, kind }) {
+    if (me.group || code) return;
+    keep({ name, kind }); problem = '';
+    try {
+      await auth();
+      let group = await db('GET', 'thanh-vien/' + me.uid);
+      if (!group) try { // chưa ai có nhóm thì máy này mở nhóm; có rồi thì luật không cho ghi
+        await db('PUT', 'chu', me.uid); await db('PUT', 'thanh-vien/' + me.uid, me.uid); group = me.uid;
+      } catch (e) { if (!e.denied) throw e; }
+      if (group) enter(group); else await offer();
+    } catch { problem = 'Chưa kết nối được. Kiểm tra mạng rồi thử lại.'; show(); }
+  }
+  async function offer() { // hiện mã, chờ một máy đã ghép gõ mã này
+    for (let left = 5; ; left--) {
+      code = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
+      try { await db('PUT', 'ma/' + code, { uid: me.uid, ten: me.name, luc: TIME }); break; } catch (e) { if (!e.denied || !left) { code = null; throw e; } } // mã đang có máy khác dùng
+    }
+    show();
+    if (!lines.length) lines = [listen('thanh-vien/' + me.uid, (at, v) => { if (v) enter(v); })];
+    timers.push(setTimeout(() => { if (code) { quiet('DELETE', 'ma/' + code); offer().catch(() => cancel()); } }, 540000)); // mã sống 10 phút
+  }
+  function cancel() { if (code) quiet('DELETE', 'ma/' + code); stop(); show(); }
+  async function pair(text) {
+    const c = String(text).replace(/\D/g, '');
+    if (c.length !== 6) return { bad: true };
+    const who = await db('GET', 'ma/' + c);
+    if (!who || clock() - who.luc > 600000) return { wrong: true };
+    await db('PUT', 'thanh-vien/' + who.uid, me.group).catch(e => { if (!e.denied) throw e; }); // đã ở trong nhóm thì thôi
+    quiet('DELETE', 'ma/' + c);
+    return { ok: true, name: who.ten };
+  }
+  function enter(group) { stop(); keep({ group }); start(); show(); }
+  function out(text) { stop(); keep({ group: null }); problem = text; show(); } // bị gỡ khỏi nhóm, hoặc tự rời
+  async function remove(uid) {
+    if (!me.group || !/^\w+$/.test(uid)) return;
+    const mine = uid === me.uid, card = () => db('DELETE', 'thanh-vien/' + uid);
+    if (!mine) await card(); // gỡ thẻ trước để máy đó không kịp ghi lại gì; tự rời thì xóa đồ của mình trước
+    await Promise.all(['may', 'kho', 'hop'].map(part => quiet('DELETE', `${base()}/${part}/${uid}`)));
+    if (mine) { await card().catch(() => {}); out(''); }
+  }
+
+  // ---- Đã ở trong nhóm ----
+  function stop() {
+    for (const l of lines) l.stop();
+    for (const t of timers) clearTimeout(t);
+    for (const g of guests.values()) g.close();
+    lines = []; timers = []; tree = {}; code = null; guests.clear(); merged.clear(); sent = '';
+  }
+  async function start() {
+    const lost = async () => { if (me.group && await db('GET', 'thanh-vien/' + me.uid).then(g => g !== me.group, () => false)) out('Máy này đã được gỡ khỏi nhóm.'); };
+    const mine = me.uid; let first = true;
+    await quiet('DELETE', `${base()}/hop/${mine}`); // lệnh cũ từ lúc máy này tắt thì bỏ
+    if (lines.length || !me.group) return;
+    lines = [listen(`${base()}/may`, (at, v) => {
+      tree = put(tree, at, v);
+      look();
+      pull().then(() => { if (first) { first = false; push(); } });
+    }, lost), listen(`${base()}/hop/${mine}`, (at, v) => {
+      if (at === '/') { for (const box in v || {}) for (const id in v[box]) mail(box, id, v[box][id]); return; }
+      const [, box, id, more] = at.split('/'); if (id && !more) mail(box, id, v);
+    }, lost)];
+    timers.push(setInterval(look, 10000)); // máy im lâu quá thì chuyển thành đã tắt
+    beat();
+  }
+  let beating = null, soon = null, said = '';
+  function beat() {
+    clearTimeout(beating); clearTimeout(soon); soon = null;
+    if (!me.group) return Promise.resolve();
+    beating = setTimeout(beat, BEAT);
+    const p = playingNow(); said = JSON.stringify(p);
+    return quiet('PUT', `${base()}/may/${me.uid}`, { ten: me.name, loai: me.kind, luc: TIME, bai: p.song.slice(0, 200), phat: p.playing, xem: watching?.key || null, kho: sent || null }, { echo: true })
+      .then(r => { if (r?.luc) skew = r.luc - Date.now(); }); // đồng hồ máy này lệch bao nhiêu so với Firebase
+  }
+  const touch = () => { if (me.group && !soon && JSON.stringify(playingNow()) !== said) soon = setTimeout(beat, 300); }; // đổi bài thì báo ngay
+  function look() { seat(); show(); }
+  function show() { const now = JSON.stringify(state()); if (now !== shown) { shown = now; changed(); } }
+  const state = () => ({
+    on: !!me.group, me: me.uid, name: me.name, code, problem,
+    list: Object.entries(tree).filter(([, p]) => p.ten).map(([uid, p]) => ({ uid, name: p.ten, kind: p.loai, online: uid === me.uid || online(p), song: p.bai || '', playing: !!p.phat && online(p), away: !!p.xem })).sort((a, b) => (b.uid === me.uid) - (a.uid === me.uid) || b.online - a.online || a.name.localeCompare(b.name)),
+  });
+
+  // ---- Cho máy khác điều khiển máy này ----
+  const guests = new Map(); // uid -> { key, close }
+  function seat() {
+    for (const uid of new Set([...guests.keys(), ...Object.keys(tree)])) {
+      const p = tree[uid], key = uid !== me.uid && online(p) && p.xem?.startsWith(me.uid + ' ') ? p.xem : '', g = guests.get(uid);
+      if ((g?.key || '') === key) continue;
+      g?.close(); guests.delete(uid);
+      if (key) { const seatOf = { key, close() {} }; guests.set(uid, seatOf); seatOf.close = follow(uid, key); }
+    }
+  }
+  function follow(uid, key) {
+    const late = {}, busy = {}; let last = 0, was = '';
+    const send = async (name, d) => { // mạng chậm thì chỉ gửi tin mới nhất của mỗi loại
+      late[name] = d; if (busy[name]) return;
+      busy[name] = true;
+      while (name in late && guests.get(uid)?.key === key) {
+        const v = late[name]; delete late[name];
+        try { await db('PUT', `${base()}/hop/${uid}/sk/${name}`, { key, d: v, n: rand(4) }); } catch { late[name] ??= v; await new Promise(done => setTimeout(done, 5000)); }
+      }
+      busy[name] = false;
+    };
+    return serve('/events?id=' + key.split(' ')[1], {}, null, text => {
+      const [, name, d] = /^event: (\S+)\ndata: ([^]*)\n\n$/.exec(text) || [];
+      if (name === 'pos') { // máy ở xa tự đếm giây, vài giây chỉnh lại một lần là đủ
+        const { position, duration, ...flags } = JSON.parse(d), mark = JSON.stringify(flags);
+        if (mark === was && Date.now() - last < 4000) return;
+        was = mark; last = Date.now();
+      }
+      if (['state', 'lib', 'pos'].includes(name)) send(name, d);
+    });
+  }
+  function mail(box, id, v) {
+    if (!v) return;
+    if (box === 'sk') { if (watching && v.key === watching.key) watching.push(id, v.d); return; }
+    quiet('DELETE', `${base()}/hop/${me.uid}/${box}/${id}`);
+    if (box === 'dap') { waiting.get(id)?.(v); return; }
+    if (box !== 'goi' || clock() - v.luc > 15000 || !/^\/(api$|tim\?)/.test(v.url)) return; // lệnh để lâu mới tới thì bỏ, kẻo nhạc tự bật
+    called?.(v);
+    serve(v.url, { body: v.than }, (status, text) => quiet('PUT', `${base()}/hop/${v.tu}/dap/${id}`, { ma: status, than: text }));
+  }
+
+  // ---- Điều khiển máy khác ----
+  const waiting = new Map(); let watching = null;
+  function call(uid, url, { body } = {}) {
+    const id = rand(10);
+    if (!me.group) return Promise.reject(new Error('Máy này chưa vào nhóm'));
+    return new Promise((ok, no) => {
+      const end = fn => v => { clearTimeout(timer); waiting.delete(id); fn(v); }, timer = setTimeout(end(no), 8000, new Error('Máy kia không trả lời'));
+      waiting.set(id, end(ok));
+      db('PUT', `${base()}/hop/${uid}/goi/${id}`, { tu: me.uid, url, than: body ?? null, luc: TIME }).catch(end(no));
+    });
+  }
+  function watch(uid, id, push) {
+    const w = watching = { key: `${uid} ${id} ${rand(4)}`, push }; beat();
+    return () => { if (watching === w) { watching = null; beat(); } };
+  }
+
+  // ---- Dùng chung thư viện: mỗi máy để một bản của mình, máy khác thấy mới thì gộp vào ----
+  let sent = '', later = null;
+  const merged = new Map();
+  async function push() {
+    clearTimeout(later);
+    if (!me.group) return;
+    const text = JSON.stringify(bag()), mark = digest(text);
+    if (mark === sent) return;
+    try { await db('PUT', `${base()}/kho/${me.uid}`, text); sent = mark; beat(); } catch { later = setTimeout(push, 30000); }
+  }
+  async function pull() {
+    for (const [uid, p] of Object.entries(tree)) {
+      if (uid === me.uid || !p.kho || merged.get(uid) === p.kho) continue;
+      merged.set(uid, p.kho);
+      try { const text = await db('GET', `${base()}/kho/${uid}`); if (text) take(JSON.parse(text)); } catch { merged.delete(uid); }
+    }
+  }
+  const libChanged = () => { if (me.group) { clearTimeout(later); later = setTimeout(push, 3000); } };
+
+  if (me.group) setTimeout(start, 0);
+  return {
+    state, join, cancel, pair, remove, call, watch, touch, libChanged, online: uid => online(tree[uid]),
+    rename(name) { keep({ name }); beat(); show(); },
+    hide: () => (me.group ? quiet('PUT', `${base()}/may/${me.uid}/luc`, 0, { keepalive: true }) : Promise.resolve()),
+    halt() { stop(); clearTimeout(beating); clearTimeout(soon); clearTimeout(later); over = true; me = {}; }, // thẻ khác vừa giành quyền, thẻ này thôi hẳn
+    wake(long) { if (me.group) { beat(); if (long) for (const l of lines) l.kick(); } }, // long: trang ngủ lâu thì đường truyền cũ coi như đã đứt
+  };
+};
+module.exports.inside = inside;
+
+    return module.exports;
+  })({});
 
   const hex = bytes => Object.assign(bytes, { toString: () => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('') });
   const modules = {
@@ -22,8 +298,9 @@
     path: { sep: '/', join: (...parts) => parts.filter(Boolean).join('/'), extname: f => /\.[^./]*$/.exec(f)?.[0] || '', basename: f => f.split('/').pop() },
     crypto: { randomInt: n => Math.floor(Math.random() * n), randomBytes: n => hex(crypto.getRandomValues(new Uint8Array(n))) },
     readline: {}, child_process: {},
+    './nhom.js': Object.assign(options => (group = makeGroup({ ...options, called(v) { if (far && v.than && JSON.parse(v.than).action !== 'hello') window.trangWeb.home(); } })), makeGroup), // máy khác gọi tới thì quay về làm loa của chính mình
   };
-  const proc = { platform: 'web', env: { KHONG_APPLE_HOME: '1' }, on(signal, fn) { if (signal === 'SIGTERM') saveNow = fn; }, exit: none };
+  const proc = { platform: 'web', env: { KHONG_APPLE_HOME: '1' }, on(name, fn) { if (name === 'luu') saveNow = fn; }, exit: none };
 
   const start = () => (function (require, process, __dirname, console) {
 // Trình phát nhạc nội bộ. Chạy: node server.js (Node 18.17 trở lên, không cần npm install)
@@ -35,6 +312,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { spawn, fork, execFileSync } = require('child_process');
+const makeGroup = require('./nhom.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA = process.env.DU_LIEU || __dirname; // nơi lưu dữ liệu, đổi được khi chạy thử
@@ -45,7 +323,7 @@ const SAVE = path.join(DATA, 'danh-sach.json');
 const STEP = 5; // mỗi lần bấm nút âm lượng
 const MIME = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.aac': 'audio/aac' };
 const WEB_MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webmanifest': 'application/manifest+json' };
-const CODE = ['server.js', 'homekit.js', 'am-thanh.ps1', 'index.html', 'dong-ho.html', 'web/app.js', 'web/style.css'].map(f => path.join(__dirname, f));
+const CODE = ['server.js', 'nhom.js', 'homekit.js', 'am-thanh.ps1', 'index.html', 'dong-ho.html', 'web/app.js', 'web/style.css'].map(f => path.join(__dirname, f));
 const stamp = () => String(Math.max(...CODE.map(f => { try { return Math.floor(fs.statSync(f).mtimeMs); } catch { return 0; } })));
 const edition = stamp(); // bản đang chạy
 let version = edition;   // bản mà các trang mở từ trước đang hiện
@@ -62,7 +340,7 @@ const newHome = () => ({
 const db = {
   songs: {}, queue: [], playlists: [], days: {}, current: null, position: 0, nextId: 1,
   volume: 70, limit: 100, loop: 'all', rate: 1, fade: false, awake: false,
-  alarm: { on: false, time: '06:30', days: [1, 2, 3, 4, 5], list: 'liked', volume: 40 }, pin: null, other: '',
+  alarm: { on: false, time: '06:30', days: [1, 2, 3, 4, 5], list: 'liked', volume: 40 }, pin: null, other: '', nhom: null, gone: {}, // gone: thứ đã xóa và lúc xóa, để máy khác trong nhóm xóa theo
   key: crypto.randomBytes(5).toString('hex'), ytKey: '', home: newHome(),
 };
 const newSong = (title, artist = '', duration = 0) => ({ title, artist, duration, liked: 0, plays: 0, seconds: 0, last: 0, added: Date.now() });
@@ -115,7 +393,7 @@ function saveSoon(ms = 500) {
 
 // ---- Trạng thái lúc chạy ----
 const devices = new Map(); // id -> { name, speaker, visible, local, res, timer }
-let playing = false, duration = 0, seek = 0, ab = null, target = null, ad = false; // ad: YouTube đang chiếu quảng cáo trước bài
+let playing = false, duration = 0, seek = 0, ab = null, target = null, ad = false, stuck = false; // ad: YouTube đang chiếu quảng cáo trước bài; stuck: trình duyệt của loa đang chặn tiếng
 let heard = 0, counted = false;          // để đếm lượt nghe
 let sleep = null;                        // { at } hoặc { song: true }
 let undoState = null;
@@ -134,9 +412,9 @@ const isHost = ip => { ip = ip.replace(/^::ffff:/, ''); return ip === '::1' || i
 
 function snapshot() {
   return {
-    v: version, edition, update, owner: true, pin: !!db.pin, autorun, current: db.current, playing, position: db.position, duration, ad, seek, ab, rate: db.rate, loop: db.loop, fade: db.fade,
+    v: version, edition, update, owner: true, pin: !!db.pin, autorun, current: db.current, playing, position: db.position, duration, ad, stuck, seek, ab, rate: db.rate, loop: db.loop, fade: db.fade,
     target, level: laptopOut() ? 100 : db.volume, volume: volumeNow(), laptop: laptopOut(), muted: laptopOut() && system.muted, limit: db.limit,
-    outputs: system?.outputs, output: system?.output, silent: silent && playing, sleep, alarm: db.alarm, awake: db.awake, hasKey: !!db.ytKey, other: db.other, canOpen: process.platform === 'win32',
+    outputs: system?.outputs, output: system?.output, silent: silent && playing, sleep, alarm: db.alarm, awake: db.awake, hasKey: !!db.ytKey, other: db.other, group: group?.state(), canOpen: process.platform === 'win32',
     urls: [`http://${host}:${PORT}`, ...lanIps().map(ip => `http://${ip}:${PORT}`)], key: db.key, home,
     devices: [...devices].map(([id, d]) => ({ id, name: d.name, speaker: d.speaker, local: d.local, fixed: d.fixed })),
   };
@@ -144,8 +422,8 @@ function snapshot() {
 function publish() {
   const full = snapshot();
   send('state', full, isOwner);
-  if (db.pin) send('state', { ...full, owner: false, key: '', home: {} }, d => !isOwner(d)); // khách không thấy mã ghép và khóa phím tắt
-  tellHome();
+  if (db.pin) send('state', { ...full, owner: false, key: '', home: {}, group: null }, d => !isOwner(d)); // khách không thấy mã ghép và khóa phím tắt
+  tellHome(); group?.touch();
 }
 
 // ---- Chủ và khách: đã đặt mã PIN thì máy lạ chỉ thêm được bài ----
@@ -199,7 +477,7 @@ const library = () => {
   return { songs: db.songs, queue: db.queue, playlists: db.playlists, lists: lists(), days, week: days.slice(7).reduce((a, d) => a + d[1], 0) };
 };
 let libDirty = false, libTimer = null;
-function publishLib() { clearTimeout(libTimer); libTimer = null; libDirty = false; send('lib', library()); }
+function publishLib() { clearTimeout(libTimer); libTimer = null; libDirty = false; send('lib', library()); group?.libChanged(); }
 const libSoon = () => { libTimer ??= setTimeout(publishLib, 300); };
 
 // ---- Âm thanh Windows của laptop chủ ----
@@ -308,7 +586,7 @@ function songKeys(ids) {
 }
 function select(id, at = 0) {
   db.current = id; db.position = at; duration = songNow()?.duration || 0;
-  seek++; ab = null; ad = false; heard = 0; counted = false; quietSince = Date.now();
+  seek++; ab = null; ad = stuck = false; heard = 0; counted = false; quietSince = Date.now();
 }
 function insert(keys, where) {
   if (!keys.length) return;
@@ -338,6 +616,11 @@ function fixCurrent(i) {
   if (entryNow()) return;
   const next = db.queue[i] || db.queue[0];
   if (next) select(next.id); else { db.current = null; playing = false; db.position = duration = 0; }
+}
+function drop(key, at) {
+  delete db.songs[key]; db.gone[key] = at;
+  db.queue = db.queue.filter(q => q.key !== key); fixCurrent(0);
+  for (const p of db.playlists) p.keys = p.keys.filter(k => k !== key);
 }
 const known = keys => (Array.isArray(keys) ? keys.filter(k => Object.hasOwn(db.songs, k)) : []);
 const label = (s, n = 80) => String(s ?? '').trim().slice(0, n);
@@ -428,7 +711,7 @@ const actions = {
   importList({ ids, list }) { // playlist YouTube, danh sách video do trình phát chính thức đọc ra
     const good = (Array.isArray(ids) ? ids : []).filter(id => /^[\w-]{11}$/.test(id)).slice(0, 500);
     if (!good.length) return;
-    const p = { id: 'p' + db.nextId++, name: 'Playlist YouTube', keys: [...new Set(songKeys(good))] };
+    const p = { id: 'p' + db.nextId++, name: 'Playlist YouTube', keys: [...new Set(songKeys(good))], at: Date.now() };
     db.playlists.push(p); libDirty = true;
     oembed('https://www.youtube.com/playlist?list=' + list).then(j => { p.name = label(j.title) || p.name; saveSoon(); libSoon(); }).catch(() => {});
     return { playlist: p.id, added: p.keys.length };
@@ -462,27 +745,25 @@ const actions = {
     if (!undoState) return;
     const old = JSON.parse(undoState); undoState = null;
     db.queue = old.queue; db.playlists = old.playlists;
+    for (const p of db.playlists) if (db.gone['pl:' + p.name]) { delete db.gone['pl:' + p.name]; p.at = Date.now(); }
     if (old.current !== db.current) select(old.current, old.position);
     libDirty = true;
   },
 
-  like({ key = entryNow()?.key }) { const s = Object.hasOwn(db.songs, key) && db.songs[key]; if (s) { s.liked = s.liked ? 0 : Date.now(); libDirty = true; } },
+  like({ key = entryNow()?.key }) { const s = Object.hasOwn(db.songs, key) && db.songs[key]; if (s) { s.likeAt = Date.now(); s.liked = s.liked ? 0 : s.likeAt; libDirty = true; } },
   forget({ key }) {
     if (!known([key]).length) return;
-    delete db.songs[key];
-    db.queue = db.queue.filter(q => q.key !== key); fixCurrent(0);
-    for (const p of db.playlists) p.keys = p.keys.filter(k => k !== key);
-    undoState = null; libDirty = true;
+    drop(key, Date.now()); undoState = null; libDirty = true;
   },
   plCreate({ name, keys }) {
-    const p = { id: 'p' + db.nextId++, name: label(name) || 'Playlist mới', keys: [...new Set(known(keys))] };
+    const p = { id: 'p' + db.nextId++, name: label(name) || 'Playlist mới', keys: [...new Set(known(keys))], at: Date.now() };
     db.playlists.push(p); libDirty = true;
     return { playlist: p.id };
   },
-  plRename({ id, name }) { const p = db.playlists.find(p => p.id === id); if (p && label(name)) { p.name = label(name); libDirty = true; } },
-  plDelete({ id }) { remember(); db.playlists = db.playlists.filter(p => p.id !== id); libDirty = true; },
-  plAdd({ id, keys }) { const p = db.playlists.find(p => p.id === id); if (p) { p.keys = [...new Set([...p.keys, ...known(keys)])]; libDirty = true; } },
-  plRemove({ id, key }) { const p = db.playlists.find(p => p.id === id); if (p) { remember(); p.keys = p.keys.filter(k => k !== key); libDirty = true; } },
+  plRename({ id, name }) { const p = db.playlists.find(p => p.id === id); if (p && label(name)) { db.gone['pl:' + p.name] = Date.now(); p.name = label(name); p.at = Date.now() + 1; libDirty = true; } },
+  plDelete({ id }) { const p = db.playlists.find(p => p.id === id); if (p) { remember(); db.playlists = db.playlists.filter(x => x !== p); db.gone['pl:' + p.name] = Date.now(); libDirty = true; } },
+  plAdd({ id, keys }) { const p = db.playlists.find(p => p.id === id); if (p) { p.keys = [...new Set([...p.keys, ...known(keys)])]; p.at = Date.now(); libDirty = true; } },
+  plRemove({ id, key }) { const p = db.playlists.find(p => p.id === id); if (p) { remember(); p.keys = p.keys.filter(k => k !== key); p.at = Date.now(); libDirty = true; } },
 
   sleep({ minutes, song }) {
     clearTimeout(sleepTimer); send('fade', 0);
@@ -500,23 +781,54 @@ const actions = {
     if (url === '') { db.other = ''; return { ok: true }; }
     try { const u = new URL(url); if (!/^https?:$/.test(u.protocol)) throw 0; db.other = u.origin + u.pathname; return { ok: true }; } catch { return { bad: true }; }
   },
-  merge({ songs, playlists, queue }) { // thư viện chép từ bên kia sang: chỉ thêm, không xóa gì
+  merge({ songs, playlists, queue, gone }) { // thư viện từ máy khác: gộp vào, thứ nào sửa sau thì theo thứ đó
     const list = v => (Array.isArray(v) ? v : []), keys = ids => list(ids).filter(id => /^[\w-]{11}$/.test(id)).map(id => 'yt:' + id), now = Date.now();
     let added = 0;
-    list(songs).slice(0, 5000).forEach(([id, title, artist, duration, liked], i) => {
-      const [key] = keys([id]);
+    for (const [key, at] of Object.entries(gone || {}).slice(0, 5000)) { // bên kia đã xóa
+      if (!/^(yt:[\w-]{11}|pl:[^]{1,80})$/.test(key) || !(at > (db.gone[key] || 0)) || key === entryNow()?.key) continue;
+      const p = db.playlists.find(p => 'pl:' + p.name === key);
+      if (p && (p.at || 0) < at) db.playlists.splice(db.playlists.indexOf(p), 1);
+      if (Object.hasOwn(db.songs, key) && db.songs[key].added < at) drop(key, at);
+      db.gone[key] = at;
+    }
+    list(songs).slice(0, 5000).forEach(([id, title, artist, duration, mark, at], i) => { // mark: lúc bấm thích, số âm là lúc bỏ thích; 1 là thích mà không rõ lúc nào
+      const [key] = keys([id]), since = at || now - i;
       if (!key) return;
-      if (!db.songs[key]) { db.songs[key] = { ...newSong(label(title, 200) || 'YouTube ' + id, label(artist), Number(duration) || 0), added: now - i }; added++; }
-      if (liked) db.songs[key].liked ||= now - i;
+      if (!Object.hasOwn(db.songs, key)) {
+        if (db.gone[key] >= since) return;
+        db.songs[key] = { ...newSong(label(title, 200) || 'YouTube ' + id, label(artist), Number(duration) || 0), added: since }; added++;
+      }
+      const s = db.songs[key], when = mark === 1 ? (s.liked ? 0 : now - i) : Math.abs(mark || 0);
+      if (s.title === 'YouTube ' + id && title) { s.title = label(title, 200); s.artist = label(artist); }
+      s.duration ||= Number(duration) || 0;
+      if (when > Math.max(s.liked, s.likeAt || 0)) { s.likeAt = when; s.liked = mark > 0 ? when : 0; }
     });
-    for (const [name, ids] of list(playlists).slice(0, 200)) {
-      const mine = db.playlists.find(p => p.name === label(name)), more = known(keys(ids));
-      if (mine) mine.keys = [...new Set([...mine.keys, ...more])]; else if (more.length) db.playlists.push({ id: 'p' + db.nextId++, name: label(name) || 'Playlist', keys: [...new Set(more)] });
+    for (const [name, ids, at] of list(playlists).slice(0, 200)) {
+      const n = label(name) || 'Playlist', mine = db.playlists.find(p => p.name === n), more = [...new Set(known(keys(ids)))];
+      if (!mine) { if (at === undefined ? more.length : !(db.gone['pl:' + n] >= at)) db.playlists.push({ id: 'p' + db.nextId++, name: n, keys: more, at: at ?? now }); }
+      else if (at === undefined || !(at || mine.at)) mine.keys = [...new Set([...mine.keys, ...more])];
+      else if (at > (mine.at || 0)) { mine.keys = more; mine.at = at; }
     }
     if (!db.queue.length) insert(known(keys(queue)), 'end');
     libDirty = true;
     return { added };
   },
+  take({ songs, now, position, go }) { // nhạc đang nghe ở máy khác chuyển sang máy này, tiếp đúng chỗ
+    const all = (Array.isArray(songs) ? songs : []).slice(0, 1000).map(s => [].concat(s).slice(0, 4));
+    actions.merge({ songs: all });
+    const keys = known(all.map(s => 'yt:' + s[0]));
+    if (!keys.length) return { empty: true };
+    remember();
+    db.queue = keys.map(key => ({ id: db.nextId++, key }));
+    select((db.queue.find(q => q.key === 'yt:' + now) || db.queue[0]).id, Number(position) || 0);
+    if (go) play(); else playing = false;
+  },
+
+  groupJoin({ name, kind }) { group.join({ name: label(name, 40) || 'Thiết bị', kind: label(kind, 10) }); },
+  groupCancel() { group.cancel(); },
+  groupPair({ code }) { return group.pair(code); },
+  groupRemove({ uid }) { return group.remove(String(uid)); },
+  groupName({ name }) { if (label(name, 40)) group.rename(label(name, 40)); },
   homeReset() {
     const old = homeProc, fresh = () => { fs.rmSync(HOME_DIR, { recursive: true, force: true }); db.home = newHome(); startHome(); };
     homeProc = null; home = {};
@@ -535,16 +847,16 @@ const actions = {
   },
 };
 
-function onPosition({ id, item, seek: s, position, duration: d, ad: isAd }) {
+function onPosition({ id, item, seek: s, position, duration: d, ad: isAd, stuck: isStuck }) {
   if (id !== target || item !== db.current || s !== seek) return;
   const dt = (Number(position) || 0) - db.position, song = songNow();
-  db.position = Number(position) || 0; duration = Number(d) || 0; ad = !!isAd;
+  db.position = Number(position) || 0; duration = Number(d) || 0; ad = !!isAd; stuck = !!isStuck;
   if (dt > 0 && dt < 5 && song) {
     heard += dt; song.seconds += dt; db.days[day()] = (db.days[day()] || 0) + dt;
     if (duration && song.duration !== Math.round(duration)) { song.duration = Math.round(duration); libSoon(); }
     if (!counted && (heard >= 30 || (duration && heard >= duration / 2))) { counted = true; song.plays++; song.last = Date.now(); libSoon(); }
   }
-  send('pos', { position: db.position, duration, ad }, d => d.visible || d.id === target);
+  send('pos', { position: db.position, duration, ad, stuck }, d => d.visible || d.id === target);
   saveSoon(10000);
 }
 
@@ -751,14 +1063,15 @@ function api(req, res) {
     if (msg.action === 'glance') { reply(res, glance()); return; }
     if (msg.action === 'openByName') { openByName(label(msg.text, 100)).then(said => reply(res, { said }), () => res.writeHead(500).end()); return; }
     if (!Object.hasOwn(actions, msg.action)) { res.writeHead(400).end(); return; }
-    reply(res, run(msg.action, msg, res));
+    const out = run(msg.action, msg, res);
+    if (out.then) out.then(v => reply(res, v || {}), () => reply(res, { failed: true }, 502)); else reply(res, out);
   }));
 }
 
 function safely(res, fn) {
   try { fn(); } catch (e) { console.error('Loi khi xu ly yeu cau:', e); if (!res.headersSent) res.writeHead(500); res.end(); }
 }
-const server = http.createServer((req, res) => safely(res, () => {
+const handler = (req, res) => safely(res, () => {
   const name = (req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
   const okName = name === 'localhost' || name === host || name === `${os.hostname().toLowerCase()}.local` || (net.isIP(name) && isPrivate(name));
   if (!isPrivate(req.socket.remoteAddress || '') || !okName) { res.writeHead(403).end('Chi dung trong mang noi bo'); return; }
@@ -785,7 +1098,21 @@ const server = http.createServer((req, res) => safely(res, () => {
     return sendFile(req, res, path.join(__dirname, 'index.html'), 'text/html; charset=utf-8');
   }
   res.writeHead(404).end();
-}));
+});
+const server = http.createServer(handler);
+
+// ---- Nhóm máy: máy đã ghép điều khiển được máy này dù ở mạng khác ----
+let group = null;
+const yt = keys => keys.filter(k => k.startsWith('yt:')).map(k => k.slice(3)), inOrder = entries => entries.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+const openGroup = () => makeGroup({
+  saved: () => db.nhom, save(me) { db.nhom = me; saveSoon(); }, changed: () => publish(),
+  serve: (...a) => makeGroup.inside(handler, ...a), now: () => ({ song: songNow()?.title || '', playing }),
+  take: bag => run('merge', bag),
+  bag: () => ({ // sắp theo thứ tự cố định để hai máy có cùng thư viện thì ra cùng một bản
+    songs: inOrder(yt(Object.keys(db.songs)).map(id => { const s = db.songs['yt:' + id]; return [id, s.title, s.artist, s.duration, s.liked || -(s.likeAt || 0), s.added]; })),
+    playlists: inOrder(db.playlists.map(p => [p.name, yt(p.keys), p.at || 0])), gone: Object.fromEntries(inOrder(Object.entries(db.gone))),
+  }),
+});
 
 // Mở CHAY.bat lần nữa thì bản mới thay bản đang chạy
 let replacing = false, was = null;
@@ -815,12 +1142,18 @@ async function takeOver() {
   }
   setTimeout(() => server.listen(PORT), 2000);
 }
-function stop() { save(); homeProc?.kill(); process.exit(0); }
+function stop() { // báo cho các máy khác là đã tắt, chờ nửa giây là cùng
+  save(); homeProc?.kill();
+  const bye = group?.hide(); group?.halt();
+  Promise.race([bye, new Promise(done => setTimeout(done, 500))]).then(() => process.exit(0));
+}
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);
+process.on('luu', save); // trang web gọi ngay trước khi bị đóng
 
 server.on('error', e => { if (e.code === 'EADDRINUSE') takeOver(); else { console.error(e.message); process.exit(1); } });
 server.on('listening', () => {
   load(); duration = songNow()?.duration || 0; // đọc lúc này để không mất thay đổi cuối của bản vừa thay
+  group = openGroup();
   save();
   if (was && was.current === db.current) { // cửa sổ loa vẫn đang phát, chỉ cần nhận lại đúng trạng thái
     ({ playing, seek, target, ab } = was); quietSince = Date.now();
@@ -840,16 +1173,8 @@ server.listen(PORT);
 
   })(name => modules[name], proc, '', { log: none, error: (...a) => window.console.error(...a) });
 
-  // Một yêu cầu gửi tới server.js, trả lời được ngay trong trang
-  function open(url, { method = 'GET', headers = {}, body = '' }, reply, push) {
-    const on = {}, head = {}; let status = 200;
-    const req = { method, url, headers: { host: 'localhost', ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) }, socket: { remoteAddress: '127.0.0.1' }, on(name, fn) { on[name] = fn; return req; }, destroy: none };
-    const res = { writableLength: 0, headersSent: false, on: none, destroy: none, setHeader(k, v) { head[k] = v; }, writeHead(code, more) { status = code; Object.assign(head, more); res.headersSent = true; return res; }, write: push, end(text = '') { reply?.(new Response(text, { status, headers: head })); return res; } };
-    serve(req, res); on.data?.(body); on.end?.();
-    return on;
-  }
   let settle; const ready = new Promise(done => { settle = done; });
-  const streams = new Set();
+  const streams = new Set(), open = (...a) => makeGroup.inside(serve, ...a);
   class Stream { // thay cho EventSource
     constructor(url) {
       this.on = {};
@@ -857,24 +1182,50 @@ server.listen(PORT);
         if (this.closed) return;
         if (!ok) { this.onerror?.(); return; }
         streams.add(this); this.onopen?.();
-        this.link = open(url, {}, null, text => { const [, name, data] = /^event: (.*)\ndata: ([^]*)\n\n$/.exec(text); Promise.resolve().then(() => { if (!this.closed) this.on[name]?.({ data }); }); });
+        this.close_ = open(url, {}, null, text => { const [, name, data] = /^event: (.*)\ndata: ([^]*)\n\n$/.exec(text); Promise.resolve().then(() => { if (!this.closed) this.on[name]?.({ data }); }); });
       });
     }
     addEventListener(name, fn) { this.on[name] = fn; }
-    close() { this.closed = true; streams.delete(this); this.link?.close?.(); }
+    close() { this.closed = true; streams.delete(this); this.close_?.(); }
   }
+  class FarStream { // như trên, nhưng tin đến từ máy khác trong nhóm
+    constructor(url) {
+      const uid = far, on = this.on = {}; let up = false;
+      const down = () => { if (!this.closed) { up = false; this.onerror?.(); } };
+      const stop = group.watch(uid, new URLSearchParams(url.split('?')[1]).get('id'), (name, data) => {
+        if (!up) { up = true; clearTimeout(wait); this.onopen?.(); }
+        on[name]?.({ data });
+      });
+      const wait = setTimeout(down, 9000), check = setInterval(() => { if (up && !group.online(uid)) down(); }, 3000);
+      streams.add(this);
+      this.close = () => { this.closed = true; streams.delete(this); clearTimeout(wait); clearInterval(check); stop(); };
+    }
+    addEventListener(name, fn) { this.on[name] = fn; }
+  }
+  const answer = (status, text) => new Response(text, { status });
   window.trangWeb = {
-    EventSource: Stream,
-    fetch: (url, options = {}) => ready.then(ok => { if (!ok) throw new Error('thẻ khác đang mở'); return new Promise(done => open(url, options, done)); }),
+    EventSource: function (url) { return far ? new FarStream(url) : new Stream(url); },
+    fetch: (url, options) => (far ? group.call(far, url, options).then(r => answer(r.ma, r.than))
+      : ready.then(ok => { if (!ok) throw new Error('thẻ khác đang mở'); return new Promise(done => open(url, options, (status, text) => done(answer(status, text)))); })),
+    to(uid) { far = uid; },
+    ask: (uid, action, data) => group.call(uid, '/api', { body: JSON.stringify({ action, ...data }) }), // nhắn một lệnh cho máy khác mà không chuyển sang nó
+    here: (action, data) => new Promise(done => open('/api', { body: JSON.stringify({ action, ...data }) }, (status, text) => done(JSON.parse(text)))), // luôn là máy phát trong trang này
+    group: () => group?.state(),
+    home: none, // app.js đặt: quay về dùng máy phát trong trang này
     take() { sessionStorage.setItem('gianh-quyen', '1'); location.reload(); },
   };
 
-  addEventListener('pagehide', () => saveNow());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  addEventListener('online', () => group?.wake(true));
+  addEventListener('pagehide', () => { saveNow(); if (!dead) group?.hide(); });
+  let hiddenAt = 0; const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); saveNow(); if (!dead && phone) group?.hide(); } // điện thoại tắt màn hình là trang ngủ; máy tính thì vẫn chạy
+    else group?.wake(Date.now() - hiddenAt > 5000);
+  });
 
   // Mỗi lúc chỉ một thẻ được chạy, để hai thẻ không ghi đè thư viện của nhau
   const hold = () => { start(); settle(true); return new Promise(none); };
-  const lose = () => { saveNow(); dead = true; settle(false); for (const s of streams) s.onerror?.(); };
+  const lose = () => { saveNow(); dead = window.trangWeb.dead = true; group?.halt(); settle(false); for (const s of streams) s.onerror?.(); };
   if (!navigator.locks) { hold(); return; }
   const grab = sessionStorage.getItem('gianh-quyen'); sessionStorage.removeItem('gianh-quyen');
   navigator.locks.request(BOX, grab ? { steal: true } : { signal: AbortSignal.timeout(1500) }, async () => {
