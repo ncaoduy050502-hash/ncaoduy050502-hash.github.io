@@ -14,7 +14,7 @@
 <meta name="robots" content="noindex">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="description" content="Trình phát nhạc cá nhân: dán link YouTube, tạo playlist, nghe ở bất cứ đâu.">
-<link rel="stylesheet" href="web/style.css?v=ef4e4806">
+<link rel="stylesheet" href="web/style.css?v=445fea3c">
 </head>
 <body data-tab="now" class="web site">
 <svg class="sprite" aria-hidden="true">
@@ -114,6 +114,8 @@
     </form>
     <p id="add-note" class="dim" role="status">Dán được nhiều link một lúc, cả link playlist.</p>
     <ol id="found" class="songs"></ol>
+    <div id="own-files"><button id="files"><svg class="ic"><use href="#i-folder"/></svg>Chọn file nhạc trong máy</button><input id="pick" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus" hidden>
+      <p class="dim">Tắt màn hình vẫn phát và không có quảng cáo. Bài YouTube thì phải giữ màn hình mở.</p></div>
   </section>
 
   <section data-page="connect">
@@ -334,7 +336,7 @@
 <div id="toast" role="status" hidden><span></span><button></button></div>
 <audio id="audio"></audio>
 <audio id="hush" src="web/im-lang.wav" preload="none" loop></audio>
-<script src="web/may.js?v=ef4e4806"></script>
-<script src="web/app.js?v=ef4e4806"></script>
+<script src="web/may.js?v=445fea3c"></script>
+<script src="web/app.js?v=445fea3c"></script>
 </body>
 </html>

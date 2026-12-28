@@ -70,8 +70,10 @@ body[data-tab=queue] [data-page=queue], body[data-tab=library] [data-page=librar
 .head .acts, #week { grid-column: 1 / -1; }
 .head .acts { margin-top: 12px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
-#add .acts, #add-note, #found, #paste { margin-top: 12px; }
-#paste { width: 100%; }
+#add .acts, #add-note, #found, #paste, #own-files p { margin-top: 12px; }
+#own-files { margin-top: 20px; }
+body:not(.site) #own-files, body.far #own-files { display: none; }
+#paste, #files { width: 100%; }
 #add .acts button { flex: 1; padding: 0 10px; }
 .sub { display: flex; justify-content: space-between; align-items: center; margin: 26px 0 6px; }
 

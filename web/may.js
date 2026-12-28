@@ -286,11 +286,29 @@ module.exports.inside = inside;
     return module.exports;
   })({});
 
+  // Kho file nhạc của máy này: IndexedDB giữ file, files giữ địa chỉ phát để lúc hết bài đổi bài được ngay, không phải chờ
+  const files = new Map(), TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg' };
+  const store = work => new Promise((ok, no) => {
+    const r = indexedDB.open(BOX, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('file');
+    r.onerror = () => no(r.error);
+    r.onsuccess = () => {
+      const t = r.result.transaction('file', 'readwrite'), out = work(t.objectStore('file'));
+      t.oncomplete = () => { r.result.close(); ok(out.result); }; t.onabort = () => { r.result.close(); no(t.error); };
+    };
+  });
+  const keep = (name, v) => { URL.revokeObjectURL(files.get(name)); files.set(name, URL.createObjectURL(v.data ? new Blob([v.data], v) : v)); };
+  const save = (name, f, type) => store(s => s.put(f.slice(0, f.size, type), name)).catch(async e => { // Safari ẩn danh, đôi khi cả Safari thường, không chịu cất Blob: cất nguyên dữ liệu
+    if (e?.name === 'QuotaExceededError') throw e;
+    const data = await f.arrayBuffer(); await store(s => s.put({ type, data }, name));
+  });
+  const loadFiles = () => store(s => { const all = s.openCursor(); all.onsuccess = () => { const c = all.result; if (c) { keep(c.key, c.value); c.continue(); } }; return all; });
+
   const hex = bytes => Object.assign(bytes, { toString: () => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('') });
   const modules = {
     http: { createServer(handler) { serve = handler; let up; return { on(name, fn) { if (name === 'listening') up = fn; }, listen: () => up() }; } },
-    fs: { // như một ổ đĩa chỉ có đúng một file
-      mkdirSync: none, rmSync: none, existsSync: () => false, readdirSync: () => [], statSync() { throw new Error('không có file'); },
+    fs: { // như một ổ đĩa có đúng một file dữ liệu và thư mục nhạc
+      mkdirSync: none, rmSync: none, existsSync: () => false, readdirSync: () => [...files.keys()], statSync() { throw new Error('không có file'); },
       readFileSync() { const text = localStorage.getItem(BOX); if (text === null) throw new Error('chưa có dữ liệu'); return text; },
       writeFileSync(file, text) { draft = text; },
       renameSync(from) {
@@ -300,7 +318,7 @@ module.exports.inside = inside;
     },
     os: { networkInterfaces: () => ({}), hostname: () => 'trang-web' },
     net: { isIP: () => 0 },
-    path: { sep: '/', join: (...parts) => parts.filter(Boolean).join('/'), extname: f => /\.[^./]*$/.exec(f)?.[0] || '', basename: f => f.split('/').pop() },
+    path: { sep: '/', join: (...parts) => parts.filter(Boolean).join('/'), extname: f => /\.[^./]*$/.exec(f)?.[0] || '', basename: (f, ext = '') => f.split('/').pop().slice(0, -ext.length || undefined) },
     crypto: { randomInt: n => Math.floor(Math.random() * n), randomBytes: n => hex(crypto.getRandomValues(new Uint8Array(n))) },
     readline: {}, child_process: {},
     './nhom.js': Object.assign(options => (group = makeGroup({ ...options, called(v) { if (far && v.than && JSON.parse(v.than).action !== 'hello') window.trangWeb.home(); } })), makeGroup), // máy khác gọi tới thì quay về làm loa của chính mình
@@ -463,7 +481,7 @@ function songFiles() {
 let mix = { at: 0, keys: [] };
 function lists() {
   const files = songFiles().map(f => 'file:' + f);
-  for (const key of files) db.songs[key] ??= newSong(path.basename(key.slice(5), path.extname(key)), 'File trên laptop');
+  for (const key of files) db.songs[key] ??= newSong(path.basename(key.slice(5), path.extname(key)), process.platform === 'web' ? 'File trong máy này' : 'File trên laptop');
   const have = new Set(files);
   const all = Object.keys(db.songs).filter(k => !k.startsWith('file:') || have.has(k));
   const top = (field, n = 200) => all.filter(k => db.songs[k][field]).sort((a, b) => db.songs[b][field] - db.songs[a][field]).slice(0, n);
@@ -601,11 +619,12 @@ function insert(keys, where) {
   if (where === 'now') { select(items[0].id); play(); } else if (db.current === null) select(items[0].id);
 }
 function step(dir, auto) {
-  const n = db.queue.length, from = db.queue.findIndex(q => q.id === db.current);
+  const n = db.queue.length, from = db.queue.findIndex(q => q.id === db.current), d = devices.get(target);
+  const dark = d?.fixed && !d.visible; // iPhone đang tắt màn hình: YouTube không phát được, chỉ đi tiếp trong các bài từ file
   for (let k = 1; k <= n; k++) {
     const i = from + dir * k, q = db.queue[((i % n) + n) % n];
     if (auto && i >= n && db.loop === 'off') { playing = false; select(db.queue[0].id); return; }
-    if (!q.error) { select(q.id); return; }
+    if (!q.error && !(dark && q.key.startsWith('yt:'))) { select(q.id); return; }
   }
   playing = false; // hàng chờ trống hoặc bài nào cũng lỗi
 }
@@ -722,6 +741,7 @@ const actions = {
     oembed('https://www.youtube.com/playlist?list=' + list).then(j => { p.name = label(j.title) || p.name; saveSoon(); libSoon(); }).catch(() => {});
     return { playlist: p.id, added: p.keys.length };
   },
+  files() { libDirty = true; }, // trang web vừa thêm hoặc bớt file nhạc
   enqueue({ keys, where = 'end' }) { insert(known(keys), where); libDirty = true; },
   playList({ list, start, shuffle }) {
     let keys = listKeys(list);
@@ -813,7 +833,7 @@ const actions = {
       const n = label(name) || 'Playlist', mine = db.playlists.find(p => p.name === n), more = [...new Set(known(keys(ids)))];
       if (!mine) { if (at === undefined ? more.length : !(db.gone['pl:' + n] >= at)) db.playlists.push({ id: 'p' + db.nextId++, name: n, keys: more, at: at ?? now }); }
       else if (at === undefined || !(at || mine.at)) mine.keys = [...new Set([...mine.keys, ...more])];
-      else if (at > (mine.at || 0)) { mine.keys = more; mine.at = at; }
+      else if (at > (mine.at || 0)) { mine.keys = [...more, ...mine.keys.filter(k => k.startsWith('file:'))]; mine.at = at; } // file chỉ có ở máy này, máy khác không biết
     }
     if (!db.queue.length) insert(known(keys(queue)), 'end');
     libDirty = true;
@@ -1220,6 +1240,19 @@ server.listen(PORT);
     ask: (uid, action, data) => group.call(uid, '/api', { body: JSON.stringify({ action, ...data }) }), // nhắn một lệnh cho máy khác mà không chuyển sang nó
     here: (action, data) => new Promise(done => open('/api', { body: JSON.stringify({ action, ...data }) }, (status, text) => done(JSON.parse(text)))), // luôn là máy phát trong trang này
     group: () => group?.state(),
+    file: name => files.get(name),
+    async addFiles(list) { // file người dùng chọn: chép vào kho của trình duyệt, tắt trang vẫn còn
+      let added = 0;
+      for (const f of list) {
+        const name = f.name.replace(/[\\/]/g, '-'), type = TYPES[/[^.]*$/.exec(name)[0].toLowerCase()];
+        if (!type) continue;
+        try { await save(name, f, type); keep(name, await store(s => s.get(name))); added++; }
+        catch (e) { return { added, full: e?.name === 'QuotaExceededError', failed: true }; }
+      }
+      navigator.storage?.persist?.().catch(none); // xin trình duyệt đừng tự dọn
+      return { added };
+    },
+    dropFile(name) { URL.revokeObjectURL(files.get(name)); files.delete(name); return store(s => s.delete(name)).catch(none); },
     home: none, // app.js đặt: quay về dùng máy phát trong trang này
     take() { sessionStorage.setItem('gianh-quyen', '1'); location.reload(); },
   };
@@ -1228,12 +1261,18 @@ server.listen(PORT);
   addEventListener('pagehide', () => { saveNow(); if (!dead) group?.hide(); });
   let hiddenAt = 0; const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { hiddenAt = Date.now(); saveNow(); if (!dead && phone) group?.hide(); } // điện thoại tắt màn hình là trang ngủ; máy tính thì vẫn chạy
+    if (document.hidden) { hiddenAt = Date.now(); saveNow(); asleep(); }
     else group?.wake(Date.now() - hiddenAt > 5000);
   });
+  const audio = document.getElementById('audio');
+  const asleep = () => { if (!dead && phone && document.hidden && audio.paused) group?.hide(); }; // điện thoại tắt màn hình là trang ngủ, trừ khi đang phát file; máy tính thì vẫn chạy
+  audio.addEventListener('pause', asleep);
 
   // Mỗi lúc chỉ một thẻ được chạy, để hai thẻ không ghi đè thư viện của nhau
-  const hold = () => { start(); settle(true); return new Promise(none); };
+  const hold = async () => {
+    await Promise.race([loadFiles().catch(none), new Promise(done => setTimeout(done, 3000))]); // kho hỏng thì vẫn phải mở được trang
+    start(); settle(true); return new Promise(none);
+  };
   const lose = () => { saveNow(); dead = window.trangWeb.dead = true; group?.halt(); settle(false); for (const s of streams) s.onerror?.(); };
   if (!navigator.locks) { hold(); return; }
   const grab = sessionStorage.getItem('gianh-quyen'); sessionStorage.removeItem('gianh-quyen');

@@ -159,7 +159,8 @@ function songMenu(key, { entry, list } = {}) {
     yt && opt('out', 'Mở trên YouTube', () => window.open('https://www.youtube.com/watch?v=' + key.slice(3), '_blank', 'noopener')),
     entry && opt('trash', 'Xóa khỏi hàng chờ', () => { call('remove', { item: entry.id }); undo('Đã xóa khỏi hàng chờ'); }),
     list?.startsWith('p') && opt('trash', 'Xóa khỏi playlist này', () => { call('plRemove', { id: list, key }); undo('Đã xóa khỏi playlist'); }),
-    !entry && yt && !list?.startsWith('p') && opt('trash', 'Xóa khỏi thư viện', () => call('forget', { key })));
+    !entry && yt && !list?.startsWith('p') && opt('trash', 'Xóa khỏi thư viện', () => call('forget', { key })),
+    !entry && !yt && web && !list?.startsWith('p') && opt('trash', 'Xóa file khỏi máy này', () => { net.dropFile(key.slice(5)); call('forget', { key }); }));
 }
 const after = id => { const q = L.queue, now = q.findIndex(x => x.id === S.current), i = q.findIndex(x => x.id === id); return i < now ? now : now + 1; };
 function playlistSheet(keys) {
@@ -171,7 +172,7 @@ function playlistSheet(keys) {
 // ---- Hàng chờ và thư viện ----
 let dragging = false, view = null;
 const playSong = key => { call('enqueue', { keys: [key], where: 'now' }); if (guest()) toast('Đã thêm vào hàng chờ'); };
-const LISTS = [['liked', 'Yêu thích', 'heart'], ['mix', 'Trộn cho bạn', 'mix'], ['top', 'Nghe nhiều', 'top'], ['recent', 'Vừa nghe', 'clock'], ['all', 'Tất cả bài hát', 'library'], ['files', 'File trên laptop', 'folder']], shownLists = () => LISTS.filter(l => !web || l[0] !== 'files');
+const LISTS = [['liked', 'Yêu thích', 'heart'], ['mix', 'Trộn cho bạn', 'mix'], ['top', 'Nghe nhiều', 'top'], ['recent', 'Vừa nghe', 'clock'], ['all', 'Tất cả bài hát', 'library'], ['files', 'File nhạc', 'folder']];
 const total = keys => keys.reduce((t, k) => t + (L.songs[k]?.duration || 0), 0);
 const count = keys => `${keys.length} bài${total(keys) >= 60 ? ', ' + span(total(keys)) : ''}`;
 const empty = (text, label, fn) => el('li', { className: 'empty' }, text, label && el('br'), label && el('button', { textContent: label, onclick: fn }));
@@ -190,11 +191,11 @@ function renderLib() {
   for (const id of ['q-shuffle', 'q-save', 'q-clear']) $(id).disabled = L.queue.length < (id === 'q-shuffle' ? 3 : 1);
   $('week').hidden = !L.days || L.week < 60; $('week').firstChild.textContent = `7 ngày qua bạn đã nghe ${span(L.week)}`;
   const shelf = (id, name, cover, keys) => el('li', {}, el('button', { onclick: () => openList(id) }, cover, el('span', { className: 'txt' }, el('b', { textContent: name }), el('small', { textContent: count(keys) }))));
-  $('lists').replaceChildren(...shownLists().map(([id, name, ic]) => shelf(id, name, el('span', { className: 'art' }, icon(ic)), L.lists[id])));
+  $('lists').replaceChildren(...LISTS.map(([id, name, ic]) => shelf(id, name, el('span', { className: 'art' }, icon(ic)), L.lists[id])));
   $('playlists').replaceChildren(...(L.playlists.length ? L.playlists.map(p => shelf(p.id, p.name, art(p.keys[0]), p.keys)) : [empty('Chưa có playlist. Tạo một cái, hoặc dán link playlist YouTube ở mục Thêm nhạc.')]));
   renderHits(); renderDetail(); renderStats(); renderFound(); renderNext(); mark();
   const pick = $('alarm').elements.list, was = pick.value;
-  pick.replaceChildren(...shownLists().map(([id, name]) => new Option(name, id)), ...L.playlists.map(p => new Option(p.name, p.id)));
+  pick.replaceChildren(...LISTS.map(([id, name]) => new Option(name, id)), ...L.playlists.map(p => new Option(p.name, p.id)));
   pick.value = was || S?.alarm.list || 'liked';
 }
 function mark() { // tô bài đang phát
@@ -218,8 +219,8 @@ function renderDetail() {
   $('d-name').textContent = own?.name || LISTS.find(l => l[0] === view)[1];
   $('d-sum').textContent = count(keys);
   $('d-play').disabled = $('d-shuffle').disabled = $('d-more').disabled = !keys.length && !own;
-  const none = { liked: 'Bấm hình trái tim ở bài đang phát để lưu vào đây.', files: 'Chép file MP3, M4A, FLAC vào thư mục nhac cạnh CHAY.bat. Nhạc từ file không có quảng cáo.', top: 'Nghe vài bài, danh sách này sẽ tự đầy lên.', recent: 'Bài bạn nghe sẽ hiện ở đây.' }[view] || 'Chưa có bài nào.';
-  $('d-songs').replaceChildren(...(keys.length ? keys.map(k => songRow(k, () => (guest() ? playSong(k) : playList(view, { start: k })), { list: view })) : [empty(none)]));
+  const none = { liked: 'Bấm hình trái tim ở bài đang phát để lưu vào đây.', files: web ? 'Thêm file MP3, M4A, FLAC có trong máy. Nhạc từ file không có quảng cáo và tắt màn hình vẫn phát.' : 'Chép file MP3, M4A, FLAC vào thư mục nhac cạnh CHAY.bat. Nhạc từ file không có quảng cáo.', top: 'Nghe vài bài, danh sách này sẽ tự đầy lên.', recent: 'Bài bạn nghe sẽ hiện ở đây.' }[view] || 'Chưa có bài nào.';
+  $('d-songs').replaceChildren(...(keys.length ? keys.map(k => songRow(k, () => (guest() ? playSong(k) : playList(view, { start: k })), { list: view })) : [view === 'files' && web ? empty(none, 'Chọn file trong máy', () => $('pick').click()) : empty(none)]));
 }
 // Tổng kết: bảy cột là bảy ngày, cột hôm nay tô đậm; chạm cột nào hiện số của cột đó
 $('week').onclick = () => openList('nghe');
@@ -324,6 +325,15 @@ $('paste').onclick = async () => {
   const text = await navigator.clipboard.readText().catch(() => '');
   if (!text) { toast('Chưa chép link nào, hoặc trình duyệt không cho dán'); return; }
   $('links').value = text; results = null; renderFound();
+};
+$('files').onclick = () => $('pick').click();
+$('pick').onchange = async e => {
+  const list = [...e.target.files], note = $('add-note'); e.target.value = '';
+  if (!list.length) return;
+  note.textContent = `Đang chép ${list.length} file vào máy…`;
+  const r = await net.addFiles(list); await call('files');
+  note.textContent = r.full ? 'Máy đã hết chỗ cho trang này. Xóa bớt file rồi thêm tiếp.' : r.failed ? 'Trình duyệt không cho lưu file này. Thử đóng trang rồi mở lại.' : r.added < list.length ? `${list.length - r.added} file không phải nhạc nên đã bỏ qua.` : '';
+  if (r.added) { toast(`Đã thêm ${r.added} bài`); setTab('library'); openList('files'); }
 };
 async function importList(list) {
   const note = $('add-note'); note.textContent = 'Đang đọc playlist từ YouTube…';
@@ -524,9 +534,9 @@ function goTo(uid) {
 async function playOn(uid) { // đang phát thì chuyển nhạc sang máy đó, nghe tiếp đúng chỗ; đang dừng thì chỉ chuyển sang điều khiển
   const from = away, c = S.playing && cur(), keys = L.queue.map(q => q.key).filter(k => k.startsWith('yt:'));
   const data = c?.type === 'yt' && { songs: keys.map(k => { const s = L.songs[k]; return [k.slice(3), s.title, s.artist, s.duration]; }), now: c.src, position: posNow(), go: true };
-  if (data && uid) await call('pause');
+  if (S.playing && uid && (data || !from)) await call('pause');
   goTo(uid);
-  if (!data) { if (uid) toast(c ? 'File trên laptop không chuyển sang máy khác được' : `Đang điều khiển ${nameOf(uid)}`); return; }
+  if (!data) { if (uid) toast(c ? 'Bài này là file trên máy cũ, không chuyển đi được' : `Đang điều khiển ${nameOf(uid)}`); return; }
   const done = call('take', data); // về máy này thì phát ngay trong lần chạm, iPhone mới cho ra tiếng
   if (!uid) net.ask(from, 'pause').catch(() => {});
   toast((await done).failed ? 'Chưa chuyển được, thử lại' : `Đã chuyển sang ${uid ? nameOf(uid) : 'máy này'}`);
@@ -578,7 +588,7 @@ const bagIn = text => /#nhap=([\w-]+)/.exec(text)?.[1], tail = code => code.leng
 const AT_HOME = /^http:\/\/([\w-]+\.local|(10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+)(:\d+)?\/$/; // link có thể do người khác gửi: chỉ nhận địa chỉ laptop trong mạng nhà
 const myUrl = () => (site ? location.origin + location.pathname : S.urls[0] + '/');
 async function pack() {
-  const ids = keys => keys.filter(k => k.startsWith('yt:')).map(k => k.slice(3)); // file trên laptop không chép theo link được
+  const ids = keys => keys.filter(k => k.startsWith('yt:')).map(k => k.slice(3)); // file nhạc không chép theo link được
   const data = { songs: ids(L.lists.all).map(id => { const s = L.songs['yt:' + id]; return [id, s.title, s.artist, s.duration, s.liked ? 1 : 0]; }), playlists: L.playlists.map(p => [p.name, ids(p.keys)]), queue: ids(L.queue.map(q => q.key)), home: site ? S.other : myUrl() };
   const zip = await new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
   return btoa(Array.from(new Uint8Array(zip), b => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -724,8 +734,8 @@ function syncLock() {
   if (lockShown !== c.key + c.title) {
     lockShown = c.key + c.title;
     ms.metadata = new MediaMetadata({ title: c.title, artist: c.artist, album: mine ? 'Trình phát nhạc' : 'Phát trên laptop', artwork: [{ src: c.type === 'yt' ? `https://i.ytimg.com/vi/${c.src}/hqdefault.jpg` : new URL('web/icon-512.png', document.baseURI).href }] });
-    // Không đăng ký tua 10 giây: iOS sẽ thay nút chuyển bài bằng nút tua
-    for (const [a, fn] of [['play', () => call('play')], ['pause', () => call('pause')], ['nexttrack', () => call('next')], ['previoustrack', () => call('prev')], ['seekto', d => call('seek', { to: d.seekTime })]]) try { ms.setActionHandler(a, fn); } catch { /* iOS cũ thiếu vài lệnh */ }
+    // Bỏ hẳn tua 10 giây: có nó thì iOS thay nút chuyển bài bằng nút tua
+    for (const [a, fn] of [['seekbackward', null], ['seekforward', null], ['play', () => call('play')], ['pause', () => call('pause')], ['nexttrack', () => call('next')], ['previoustrack', () => call('prev')], ['seekto', d => call('seek', { to: d.seekTime })]]) try { ms.setActionHandler(a, fn); } catch { /* iOS cũ thiếu vài lệnh */ }
   }
   if (!mine) { if (S.playing && hush.paused) hush.play().catch(() => {}); else if (!S.playing && !hush.paused) hush.pause(); }
   ms.playbackState = S.playing ? 'playing' : 'paused';
@@ -796,15 +806,29 @@ function sync() {
     }
   } else {
     if (ytReady) yt.pauseVideo();
-    if (loaded !== c.id) { loaded = c.id; audio.src = '/nhac/' + c.src.split('/').map(encodeURIComponent).join('/'); audio.currentTime = S.position; } else if (jump) audio.currentTime = S.position;
+    if (loaded !== c.id) {
+      audio.pause(); loaded = null;
+      if (S.playing) { // nạp sát lúc phát: app trên MH chính của iPhone mở lại mà nạp sẵn từ trước thì có lúc phát không ra tiếng
+        loaded = c.id; wentAt = Date.now(); if (navigator.audioSession) navigator.audioSession.type = 'playback';
+        audio.src = site ? net.file(c.src) : '/nhac/' + c.src.split('/').map(encodeURIComponent).join('/'); audio.currentTime = S.position;
+        audio.loop = ios; // hết bài tự nhiên thì iOS thu quyền phát lúc tắt màn hình, bài sau câm; để lặp rồi đổi bài ngay lúc nhảy về đầu
+      }
+    } else if (jump) { wentAt = Date.now(); audio.currentTime = S.position; }
     audio.playbackRate = S.rate;
-    if (S.playing && audio.paused) audio.play().catch(e => { if (e.name === 'NotAllowedError') { hint = 'Trình duyệt đang chặn tiếng. Bấm Phát trên máy này một lần.'; alertBar(); } });
+    if (S.playing && audio.paused) audio.play().catch(e => { if (e.name === 'NotAllowedError') { hint = site ? 'Bấm nút phát một lần để máy này được ra tiếng.' : 'Trình duyệt đang chặn tiếng. Bấm Phát trên máy này một lần.'; alertBar(); if (site) call('pause'); } });
     if (!S.playing) audio.pause();
   }
   seekSeen = S.seek; setLevel();
 }
 audio.onended = () => active() && call('ended', { item: loaded });
-audio.onplaying = () => { hint = ''; alertBar(); };
+let wentAt = 0, lastTime = 0; // wentAt: lúc app tự tua hoặc nạp bài, để không nhầm với nhảy về đầu vì hết bài
+audio.ontimeupdate = audio.onseeking = () => { // Safari báo giờ mới trước, Chrome báo tua trước, nên nghe cả hai
+  const was = lastTime; lastTime = audio.currentTime;
+  if (audio.loop && was > Math.min(3, audio.duration / 2) && lastTime < 1.5 && Date.now() - wentAt > 1000) audio.onended();
+};
+audio.onplaying = () => { hint = ''; alertBar(); lockShown = ''; syncLock(); }; // iOS chỉ nhận nút chuyển bài đăng ký sau khi nhạc đã chạy
+// Có cuộc gọi, rút tai nghe: iOS tự dừng nhạc, báo lại để nút ở màn hình khóa hiện đúng
+audio.onpause = () => setTimeout(() => { if (audio.paused && S?.playing && active() && loaded && cur()?.id === loaded && cur().type === 'file') call('pause'); }, 600);
 audio.onerror = () => active() && cur()?.type === 'file' && call('failed', { item: loaded, reason: 'Không đọc được file này' });
 setInterval(() => {
   const c = S && L && cur();
