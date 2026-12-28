@@ -907,6 +907,7 @@ function startHome() {
     if (m.host) host = m.host; else home = m;
     publish();
   });
+  p.on('error', () => {}); // nó tắt đúng lúc đang được nhắn, 'exit' bên dưới lo phần còn lại
   p.on('exit', () => {
     if (homeProc !== p) return;
     homeProc = null; home = { error: true }; publish();
