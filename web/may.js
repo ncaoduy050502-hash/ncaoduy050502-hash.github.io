@@ -80,11 +80,15 @@ module.exports = ({ saved, save, changed, serve, now: playingNow, bag, take, cal
     return token;
   }
   async function db(method, at, value, { keepalive, echo } = {}) {
-    const write = method !== 'GET';
     // Gửi kiểu POST đơn giản kèm tên lệnh trong địa chỉ thì trình duyệt không phải hỏi trước, nhanh gấp đôi
-    const r = await fetch(`${DB}${at}.json?auth=${await auth()}${write ? `${echo ? '' : '&print=silent'}&x-http-method-override=${method}` : ''}`, { signal: AbortSignal.timeout(10000), ...(write && { method: 'POST', body: JSON.stringify(value ?? null), keepalive }) });
-    if (!r.ok) throw Object.assign(new Error('Firebase ' + r.status), { denied: r.status === 401 || r.status === 403 });
-    return r.status === 204 ? null : r.json();
+    const write = method !== 'GET', url = `${DB}${at}.json?auth=${await auth()}${write ? `${echo ? '' : '&print=silent'}&x-http-method-override=${method}` : ''}`;
+    const go = async ms => {
+      const r = await fetch(url, { signal: AbortSignal.timeout(ms), ...(write && { method: 'POST', body: JSON.stringify(value ?? null), keepalive }) });
+      if (!r.ok) throw Object.assign(new Error('Firebase ' + r.status), { denied: r.status === 401 || r.status === 403 });
+      return r.status === 204 ? null : r.json();
+    };
+    // Rớt gói mở đầu thì Windows đợi tới 9 giây mới gửi lại, nên quá 3 giây là hỏi lại trên đường khác. Mọi lệnh ở đây ghi hai lần cũng như một
+    return go(3000).catch(e => { if ('denied' in e) throw e; return go(10000); });
   }
   const quiet = (...a) => db(...a).catch(() => {});
   function listen(at, got, refused) { // luồng tin thời gian thực, tự nối lại khi rớt mạng
@@ -192,7 +196,7 @@ module.exports = ({ saved, save, changed, serve, now: playingNow, bag, take, cal
   });
 
   // ---- Cho máy khác điều khiển máy này ----
-  const guests = new Map(); // uid -> { key, close }
+  const guests = new Map(), did = new Set(); // guests: uid -> { key, close }; did: mã các lệnh vừa làm
   function seat() {
     for (const uid of new Set([...guests.keys(), ...Object.keys(tree)])) {
       const p = tree[uid], key = uid !== me.uid && online(p) && p.xem?.startsWith(me.uid + ' ') ? p.xem : '', g = guests.get(uid);
@@ -214,9 +218,9 @@ module.exports = ({ saved, save, changed, serve, now: playingNow, bag, take, cal
     };
     return serve('/events?id=' + key.split(' ')[1], {}, null, text => {
       const [, name, d] = /^event: (\S+)\ndata: ([^]*)\n\n$/.exec(text) || [];
-      if (name === 'pos') { // máy ở xa tự đếm giây, vài giây chỉnh lại một lần là đủ
+      if (name === 'pos') { // máy ở xa tự đếm giây, 3 giây chỉnh lại một lần là đủ, và đủ dày để Node không đóng đường truyền rồi mở lại
         const { position, duration, ...flags } = JSON.parse(d), mark = JSON.stringify(flags);
-        if (mark === was && Date.now() - last < 4000) return;
+        if (mark === was && Date.now() - last < 2900) return;
         was = mark; last = Date.now();
       }
       if (['state', 'lib', 'pos'].includes(name)) send(name, d);
@@ -227,7 +231,8 @@ module.exports = ({ saved, save, changed, serve, now: playingNow, bag, take, cal
     if (box === 'sk') { if (watching && v.key === watching.key) watching.push(id, v.d); return; }
     quiet('DELETE', `${base()}/hop/${me.uid}/${box}/${id}`);
     if (box === 'dap') { waiting.get(id)?.(v); return; }
-    if (box !== 'goi' || clock() - v.luc > 15000 || !/^\/(api$|tim\?)/.test(v.url)) return; // lệnh để lâu mới tới thì bỏ, kẻo nhạc tự bật
+    if (box !== 'goi' || did.has(id) || clock() - v.luc > 15000 || !/^\/(api$|tim\?)/.test(v.url)) return; // lệnh để lâu mới tới thì bỏ, kẻo nhạc tự bật
+    did.add(id); setTimeout(() => did.delete(id), 60000); // lệnh được gửi lại vì mất câu trả lời thì chỉ làm một lần
     called?.(v);
     serve(v.url, { body: v.than }, (status, text) => quiet('PUT', `${base()}/hop/${v.tu}/dap/${id}`, { ma: status, than: text }));
   }
@@ -629,8 +634,9 @@ const actions = {
   hello({ id, name, speaker, visible, auto, fixed }) {
     const d = devices.get(id);
     if (!d) return;
-    // Laptop đã có một cửa sổ loa tự mở thì cửa sổ thừa tự đóng
-    if (auto && speaker && [...devices].some(([other, o]) => other !== id && o.auto && o.speaker && o.res)) return { close: true };
+    const twin = auto && speaker && [...devices.values()].find(o => o !== d && o.auto && o.speaker && o.res);
+    if (twin && (twin.visible || !wanted)) return { close: true }; // laptop đã có một cửa sổ loa tự mở thì cửa sổ thừa tự đóng
+    if (twin) { twin.auto = twin.speaker = false; for (const word of ['free', 'close']) send(word, 0, o => o === twin); } // cửa sổ này mở ra để thay cửa sổ bị kẹt
     d.auto = !!auto; d.fixed = !!fixed; // iPhone không cho trang web chỉnh âm lượng
     d.name = label(name, 40) || 'Thiết bị'; d.speaker = !!speaker; d.visible = visible !== false;
     if (d.speaker && !devices.get(target)?.res) target = id; // chưa có loa, hoặc loa cũ vừa tải lại trang
@@ -851,6 +857,8 @@ function onPosition({ id, item, seek: s, position, duration: d, ad: isAd, stuck:
   if (id !== target || item !== db.current || s !== seek) return;
   const dt = (Number(position) || 0) - db.position, song = songNow();
   db.position = Number(position) || 0; duration = Number(d) || 0; ad = !!isAd; stuck = !!isStuck;
+  const from = devices.get(id);
+  if (stuck && from.auto && !from.visible) actions.openSpeaker(); // trang tải lại lúc cửa sổ đang thu nhỏ thì Chrome không nạp video: mở cửa sổ khác thay
   if (dt > 0 && dt < 5 && song) {
     heard += dt; song.seconds += dt; db.days[day()] = (db.days[day()] || 0) + dt;
     if (duration && song.duration !== Math.round(duration)) { song.duration = Math.round(duration); libSoon(); }

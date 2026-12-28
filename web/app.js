@@ -8,7 +8,7 @@ const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s
 const span = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return h ? `${h} giờ${m % 60 ? ` ${m % 60} phút` : ''}` : `${m} phút`; };
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
 const wide = matchMedia('(min-width: 1000px)');
-const ua = navigator.userAgent, ios = /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); // iPad tự nhận là máy Mac
+const ua = navigator.userAgent, ios = /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), handheld = ios || /Android/.test(ua); // iPad tự nhận là máy Mac
 
 const me = Date.now().toString(36) + Math.random().toString(36).slice(2);
 let S = null, L = null, posAt = 0, heardAt = 0;
@@ -42,9 +42,9 @@ function connect() {
   es.onerror = () => { lost = true; alertBar(); if (web && S) { S.playing = false; sync(); } }; // trang web: thẻ khác vừa giành quyền thì thẻ này im
   on('lib', d => { L = d; if (S) { renderLib(); render(); } carry(); });
   on('state', d => {
-    // Laptop vừa cập nhật thì tải lại trang; máy đang phát thì đợi tới lúc dừng nhạc
+    // Laptop vừa cập nhật thì trang của laptop tải lại; loa đang phát thì đợi tới lúc dừng nhạc, đang thu nhỏ thì đợi mở lên (xem onPosition trong server.js)
     const now = d.edition || d.v; born ??= now;
-    if (born !== now && !(speaker && d.target === me && d.playing)) { location.reload(); return; }
+    if (!site && born !== now && !(speaker && d.target === me && (d.playing || document.hidden))) { location.reload(); return; }
     const first = !S;
     S = d; posAt = performance.now(); if (first) renderLib(); render(); sync(); if (first) arrive();
     const old = back && web && !S.playing && S.group.list.find(p => p.uid === back && p.online);
@@ -537,7 +537,7 @@ const doing = p => (p.playing ? 'Đang phát: ' + p.song : p.away ? 'Đang đi�
 function siteSheet() {
   const g = net.group(), here = away && S.playing;
   openSheet(title('Phát ở đâu'),
-    opt(ios ? 'phone' : 'laptop', thisName(), () => { if (away) playOn(null); }, { on: !away, sub: here ? `Nghe tiếp ở đây, ${nameOf(away)} dừng` : '' }),
+    opt(handheld ? 'phone' : 'laptop', thisName(), () => { if (away) playOn(null); }, { on: !away, sub: here ? `Nghe tiếp ở đây, ${nameOf(away)} dừng` : '' }),
     ...g.list.filter(p => p.uid !== g.me).map(p => Object.assign(opt(p.kind === 'phone' ? 'phone' : 'laptop', p.name, () => { if (p.uid !== away) playOn(p.uid); }, { on: p.uid === away, sub: p.online && !p.playing && S.playing && p.uid !== away ? 'Chuyển nhạc đang nghe sang đây' : doing(p) }), { disabled: !p.online })),
     here && opt('close', `Thôi điều khiển ${nameOf(away)}`, () => goTo(null), { sub: 'Nhạc ở đó vẫn phát tiếp' }),
     !g.on && opt('plus', 'Nối máy khác', openGroup, { sub: 'Để phát và điều khiển trên máy đó' }),
@@ -677,7 +677,7 @@ function renderGroup() {
       !mine && el('button', { className: 'icon', ariaLabel: `Gỡ ${p.name} khỏi nhóm`, onclick: () => openSheet(title(`Gỡ ${p.name}?`), el('p', { className: 'dim', textContent: 'Máy đó không còn thấy và điều khiển các máy khác. Muốn dùng lại thì ghép bằng mã mới.' }), opt('trash', 'Gỡ khỏi nhóm', async () => { const r = await own('groupRemove', { uid: p.uid }); toast(r.failed ? 'Chưa gỡ được, thử lại' : `Đã gỡ ${p.name}`); }), opt('close', 'Thôi', () => {})) }, icon('trash')));
   }));
 }
-$('g-join').onclick = async e => { e.target.disabled = true; await own('groupJoin', site ? { name: $('name').value, kind: ios || /Android/.test(ua) ? 'phone' : 'laptop' } : { name: 'Laptop', kind: 'laptop' }); setTimeout(() => { e.target.disabled = false; }, 1500); };
+$('g-join').onclick = async e => { e.target.disabled = true; await own('groupJoin', site ? { name: $('name').value, kind: handheld ? 'phone' : 'laptop' } : { name: 'Laptop', kind: 'laptop' }); setTimeout(() => { e.target.disabled = false; }, 1500); };
 $('g-cancel').onclick = () => own('groupCancel');
 $('g-add').onsubmit = async e => {
   e.preventDefault();
